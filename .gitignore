@@ -1,0 +1,34 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Database backups, dumps & binary logs
+backups/
+dumps/
+*.sql.gz
+*.sql.zip
+backup_*.sql
+dump_*.sql
+binlog.*
+
+# Apache JMeter outputs
+*.jtl
+jmeter-report/
+report-output/
+
+# Dependencies & virtual environments
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Logs
+*.log
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
