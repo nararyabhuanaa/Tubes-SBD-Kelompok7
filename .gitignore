@@ -27,6 +27,9 @@ venv/
 # Logs
 *.log
 
+# Generated bulk seed CSV files (Tahap 2)
+database/seed/generated/
+
 # OS & Editor files
 .DS_Store
 Thumbs.db
