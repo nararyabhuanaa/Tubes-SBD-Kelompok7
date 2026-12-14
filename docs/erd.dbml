@@ -1,0 +1,163 @@
+// ERD Sistem Informasi Akademik & KRS (IF_05_03)
+
+Project IF_05_03 {
+  database_type: 'MySQL'
+  Note: 'Sistem Informasi Akademik & KRS — Tugas Besar Sistem Basis Data (Kelompok 7)'
+}
+
+Enum semester_ajar_enum {
+  Ganjil
+  Genap
+}
+
+Enum user_role_enum {
+  admin
+  dosen
+  mahasiswa
+}
+
+Enum audit_aksi_enum {
+  INSERT
+  UPDATE
+  DELETE
+}
+
+// 1. Tabel Master: Mahasiswa
+Table mhs {
+  nim bigint [pk]
+  nama_depan varchar(50) [not null]
+  nama_belakang varchar(50) [not null]
+  jenis_kelamin char(1) [not null, note: "CHECK (jenis_kelamin IN ('L', 'P'))"]
+  no_hp varbinary(255) [not null, note: 'Terenkripsi menggunakan AES_ENCRYPT']
+  asal varchar(50) [not null]
+
+  indexes {
+    asal [name: 'idx_mhs_asal']
+  }
+
+  Note: 'Tabel master mahasiswa (target >= 3.000 baris, rencana 50.000 baris)'
+}
+
+// 2. Tabel Master: Mata Kuliah
+Table mata_kuliah {
+  kode_mk varchar(10) [pk]
+  nama_mk varchar(100) [not null]
+  sks int [not null, note: 'CHECK (sks BETWEEN 1 AND 6)']
+
+  indexes {
+    nama_mk [name: 'idx_mk_nama_mk']
+  }
+
+  Note: 'Tabel master mata kuliah (target >= 3.000 baris)'
+}
+
+// 3. Tabel Master: Dosen
+Table dosen {
+  nidn varchar(15) [pk]
+  nama_dosen varchar(100) [not null]
+  email varchar(100) [not null, unique]
+  prodi varchar(60) [not null]
+
+  indexes {
+    prodi [name: 'idx_dosen_prodi']
+    nama_dosen [name: 'idx_dosen_nama']
+  }
+
+  Note: 'Tabel master dosen (target >= 3.000 baris)'
+}
+
+// 4. Tabel Transaksi Pengajaran Dosen per Mata Kuliah (Pemecahan N:M dosen <-> mata_kuliah)
+Table dosen_mata_kuliah {
+  id_dosen_mk int [pk, increment]
+  nidn varchar(15) [not null]
+  kode_mk varchar(10) [not null]
+  tahun_ajaran varchar(15) [not null]
+  semester_ajar semester_ajar_enum [not null, note: "ENUM('Ganjil', 'Genap')"]
+  kuota int [not null, note: 'CHECK (kuota > 0)']
+  sisa_kuota int [not null, note: 'CHECK (sisa_kuota >= 0 AND sisa_kuota <= kuota)']
+
+  indexes {
+    (nidn, kode_mk, tahun_ajaran, semester_ajar) [unique, name: 'uq_dmk_pengajaran']
+    kode_mk [name: 'idx_dmk_kode_mk']
+    (tahun_ajaran, semester_ajar) [name: 'idx_dmk_periode']
+  }
+
+  Note: 'Tabel transaksi kelas pengajaran dosen per mata kuliah (target >= 5.000 baris)'
+}
+
+// 5. Tabel Transaksi Utama: KRS
+Table krs {
+  id_krs bigint [pk, increment]
+  nim bigint [not null]
+  kode_mk varchar(10) [not null]
+  id_dosen_mk int [not null]
+  semester int [not null, note: 'CHECK (semester BETWEEN 1 AND 14)']
+  nilai char(2) [null, note: "CHECK (nilai IS NULL OR nilai IN ('A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D', 'E'))"]
+  tanggal_ambil datetime [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (nim, id_dosen_mk) [unique, name: 'uq_krs_mhs_kelas']
+    kode_mk [name: 'idx_krs_kode_mk']
+    id_dosen_mk [name: 'idx_krs_id_dosen_mk']
+    tanggal_ambil [name: 'idx_krs_tanggal_ambil']
+    (semester, tanggal_ambil) [name: 'idx_krs_sem_tgl']
+  }
+
+  Note: 'Tabel transaksi utama KRS (target >= 1.000.000 baris)'
+}
+
+// 6. Tabel Autentikasi Multi-Role
+Table users {
+  id_user int [pk, increment]
+  username varchar(50) [not null, unique]
+  password_hash varchar(255) [not null, note: 'Hash password menggunakan bcrypt/argon2']
+  role user_role_enum [not null, note: "ENUM('admin', 'dosen', 'mahasiswa')"]
+  nim bigint [null, unique]
+  nidn varchar(15) [null, unique]
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Tabel autentikasi multi-role (admin, dosen, mahasiswa)'
+}
+
+// 7. Tabel Audit Log (Berdiri tanpa Foreign Key secara sengaja)
+Table audit_log {
+  id_log bigint [pk, increment]
+  pelaku varchar(100) [not null]
+  aksi audit_aksi_enum [not null, note: "ENUM('INSERT', 'UPDATE', 'DELETE')"]
+  nama_tabel varchar(50) [not null]
+  id_record varchar(50) [not null]
+  detail_lama json [null]
+  detail_baru json [null]
+  waktu datetime [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (nama_tabel, waktu) [name: 'idx_audit_tabel_waktu']
+  }
+
+  Note: 'Entitas pencatat audit independen tanpa Foreign Key agar riwayat audit tetap terjaga meskipun data transaksi dihapus'
+}
+
+// ============================================================================
+// Definisi Relasi & Kardinalitas (Crow's Foot)
+// ============================================================================
+
+// Relasi 1:N — Satu dosen dapat mengampu banyak kelas pengajaran
+Ref fk_dmk_nidn: dosen_mata_kuliah.nidn > dosen.nidn [update: cascade, delete: restrict]
+
+// Relasi 1:N — Satu mata kuliah dapat dibuka pada banyak kelas pengajaran
+Ref fk_dmk_kode_mk: dosen_mata_kuliah.kode_mk > mata_kuliah.kode_mk [update: cascade, delete: restrict]
+
+// Relasi 1:N — Satu mahasiswa dapat mengambil banyak entri KRS
+Ref fk_krs_nim: krs.nim > mhs.nim [update: cascade, delete: restrict]
+
+// Relasi 1:N — Satu mata kuliah dapat tercatat pada banyak entri KRS
+Ref fk_krs_kode_mk: krs.kode_mk > mata_kuliah.kode_mk [update: cascade, delete: restrict]
+
+// Relasi 1:N — Satu kelas pengajaran dapat diambil oleh banyak entri KRS
+Ref fk_krs_id_dosen_mk: krs.id_dosen_mk > dosen_mata_kuliah.id_dosen_mk [update: cascade, delete: restrict]
+
+// Relasi 1:1 (opsional) — Satu mahasiswa memiliki paling banyak satu akun user (users.nim UNIQUE NULL)
+Ref fk_users_nim: users.nim - mhs.nim [update: cascade, delete: set null]
+
+// Relasi 1:1 (opsional) — Satu dosen memiliki paling banyak satu akun user (users.nidn UNIQUE NULL)
+Ref fk_users_nidn: users.nidn - dosen.nidn [update: cascade, delete: set null]
