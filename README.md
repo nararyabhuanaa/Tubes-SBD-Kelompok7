@@ -9,13 +9,19 @@ Repositori ini berisi implementasi aplikasi web sederhana beserta pengujian perf
 
 ---
 
+## Entity Relationship Diagram (ERD)
+
+![ERD](docs/erd.png)
+
+---
+
 ## Anggota Kelompok
 
-| No  | Nama Lengkap                     | NIM            | Pembagian Tugas                      |
-| :-: | :------------------------------- | :------------- | :----------------------------------- |
-|  1  | I Gusti Ngurah Gede Nararya B. K | `108072500014` | _(Isi peran/bagian yang dikerjakan)_ |
-|  2  | Achmad Farel Ramadhani           | `108072500071` | _(Isi peran/bagian yang dikerjakan)_ |
-|  3  | Lalu Subaki Ahyar                | `108072500090` | _(Isi peran/bagian yang dikerjakan)_ |
+| No  | Nama Lengkap                     | NIM            | Pembagian Tugas                                                                                                         |
+| :-: | :------------------------------- | :------------- | :---------------------------------------------------------------------------------------------------------------------- |
+|  1  | I Gusti Ngurah Gede Nararya B. K | `108072500014` | Tahap 1 (ERD, schema), Tahap 2 (generator data), Docker Compose, Tahap 4 (JMeter), Tahap 7 (laporan PDF)               |
+|  2  | Achmad Farel Ramadhani           | `108072500071` | Tahap 3 (aplikasi web, diagram arsitektur), Tahap 6 kode aplikasi (bcrypt, .env, SQL Injection), Tahap 7 (video demo)   |
+|  3  | Lalu Subaki Ahyar                | `108072500090` | Tahap 5 (backup, PITR), Tahap 6 database (CIA, RBAC, AES, audit_log), Tahap 7 (slide presentasi)                        |
 
 ---
 
@@ -26,8 +32,8 @@ Aplikasi ini mengelola data akademik dasar meliputi data mahasiswa (`mhs`), mata
 ### Teknologi yang Digunakan
 
 - **DBMS:** MySQL 8.x (Engine: `InnoDB`, Binary Logging aktif)
-- **Backend:** _(Sesuaikan, mis. Node.js + Express / Laravel / FastAPI)_
-- **Frontend:** _(Sesuaikan, mis. React / Vue / HTML + Tailwind + JS)_
+- **Backend:** Python + FastAPI (Uvicorn, mysql-connector-python dengan connection pool)
+- **Frontend:** HTML + CSS + JavaScript (tanpa framework)
 - **Data Generator:** Python + Faker (`id_ID`) + `LOAD DATA LOCAL INFILE`
 - **Load & Stress Testing:** Apache JMeter
 - **Containerization:** Docker & Docker Compose
@@ -125,3 +131,56 @@ Generator otomatis membuat **603 akun** dengan password ter-hash menggunakan **b
 | `mahasiswa` | `mhs001` s.d. `mhs500` | 500 | `MhsIF0503!2026` | `nim` `108072000001` s.d. `108072000500` |
 
 ---
+
+## Aplikasi Web (Tahap 3)
+
+Aplikasi SIAKAD & KRS: **Python FastAPI** (backend), **HTML + JavaScript** (frontend), **MySQL 8** (database).
+
+![Arsitektur](docs/arsitektur.png)
+
+### Cara menjalankan (Docker Compose)
+
+1. Siapkan `.env` (salin dari `.env.example`, isi `DB_PASSWORD`, `AES_SECRET_KEY`, `JWT_SECRET`).
+2. Nyalakan MySQL dan aplikasi:
+   ```
+   docker compose up -d --build
+   ```
+3. Isi data (sekali saja, lihat bagian generator di atas):
+   ```
+   python database/seed/generate_data.py
+   ```
+4. Buka http://localhost:8000 (aplikasi) atau http://localhost:8000/docs (dokumentasi API).
+5. Login memakai akun pada bagian **Daftar Akun Uji Coba** (misalnya `admin` / `AdminIF0503!2026`).
+6. Untuk demo SQL Injection, tambahkan `ENABLE_SQLI_DEMO=true` di `.env`, lalu jalankan ulang `docker compose up -d --build`. Matikan lagi setelah demo, karena endpoint tersebut sengaja rentan dan hanya untuk lokal.
+
+> **Catatan:** untuk pengembangan lokal, aplikasi memakai `DB_USER=root`. Pada versi akhir, ganti dengan akun MySQL khusus aplikasi berhak minimal (Tahap 6).
+
+### Cara menjalankan tanpa Docker untuk backend
+
+```
+pip install -r backend/requirements.txt
+cd backend
+uvicorn app.main:app --reload
+```
+Pastikan `DB_HOST=127.0.0.1` di `.env` dan MySQL sudah menyala.
+
+### Fitur per role
+
+| Role | Fitur |
+|---|---|
+| Admin | CRUD mahasiswa dan mata kuliah, lihat KRS, laporan, demo SQL Injection |
+| Dosen | Lihat kelas, KRS kelas yang diampu, laporan |
+| Mahasiswa | Ambil KRS (transaksi), lihat KRS sendiri |
+
+### Endpoint utama
+
+| Endpoint | Fungsi |
+|---|---|
+| `POST /api/login` | Login, mengembalikan token JWT |
+| `GET/POST/PUT/DELETE /api/mhs` | CRUD mahasiswa (admin) |
+| `GET/POST/PUT/DELETE /api/mata-kuliah` | CRUD mata kuliah |
+| `GET /api/kelas` | Daftar kelas dan sisa kuota |
+| `GET /api/krs` | Cari/filter KRS dengan paginasi (tabel 1 juta baris) |
+| `POST /api/krs/ambil` | Transaksi: kurangi kuota dan tambah KRS |
+| `GET /api/laporan/top-mk` | Laporan 10 mata kuliah terbanyak diambil |
+| `GET /api/demo/rentan` dan `/api/demo/aman` | Demo SQL Injection (aktif jika `ENABLE_SQLI_DEMO=true`, hanya lokal) |

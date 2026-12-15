@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIAKAD & KRS</title>
+<style>
+  :root { --bg:#eef1f6; --card:#fff; --ink:#1b2236; --muted:#667089; --line:#dde2ec;
+          --brand:#243b8f; --brand-d:#1a2c6e; --accent:#f0a500; --ok:#17803d; --err:#b3261e; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  .top { background:var(--brand); color:#fff; display:flex; justify-content:space-between; align-items:center;
+         padding:12px 24px; border-bottom:4px solid var(--accent); }
+  .brand { font-size:20px; font-weight:700; letter-spacing:.3px; }
+  .brand span { font-weight:400; opacity:.8; }
+  #userbox { display:flex; align-items:center; gap:10px; }
+  main { max-width:1080px; margin:24px auto; padding:0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:20px; }
+  .login { max-width:360px; margin:60px auto; }
+  .login h2 { margin:0 0 14px; }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:10px; }
+  label input { display:block; width:100%; margin:4px 0 0; }
+  input { padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; margin:2px; color:var(--ink); }
+  input:focus { outline:2px solid var(--accent); outline-offset:0; border-color:var(--accent); }
+  button { background:var(--brand); color:#fff; border:0; border-radius:6px; padding:8px 14px; font:inherit; cursor:pointer; margin:2px; }
+  button:hover { background:var(--brand-d); }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .login button { width:100%; margin:6px 0 0; padding:10px; }
+  button.ghost { background:transparent; border:1px solid rgba(255,255,255,.55); }
+  button.ghost:hover { background:rgba(255,255,255,.15); }
+  nav { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:14px; }
+  nav button { background:#fff; color:var(--brand); border:1px solid var(--line); margin:0; }
+  nav button:hover { background:#f4f6fb; }
+  nav button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+  button[data-fill] { background:#fff; color:var(--brand); border:1px solid var(--line); padding:4px 10px; }
+  button[data-del] { background:#fff; color:var(--err); border:1px solid #f0c4c1; padding:4px 10px; }
+  button[data-ambil] { background:var(--ok); padding:4px 12px; }
+  #out { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; margin:12px 0; font-size:14px; }
+  th, td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:left; }
+  th { background:#f4f6fb; color:var(--muted); font-weight:600; }
+  tr:hover td { background:#fafbfe; }
+  #pg { margin:0 8px; color:var(--muted); }
+  #view h3 { margin-top:0; }
+  pre { background:#f4f6fb; border:1px solid var(--line); border-radius:6px; padding:10px; white-space:pre-wrap; word-break:break-all; }
+  code { background:#f4f6fb; padding:2px 5px; border-radius:4px; }
+  #msg p { margin:0 0 14px; padding:10px 14px; border-radius:8px; }
+  #msg .ok { background:#e6f4ea; color:var(--ok); }
+  #msg .err { background:#fdecea; color:var(--err); }
+  @media (max-width:600px) { .top { padding:10px 14px; } main { margin:14px auto; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">SIAKAD <span>KRS</span></div>
+  <div id="userbox" hidden><span id="who"></span><button id="btnOut" class="ghost">Keluar</button></div>
+</header>
+<main>
+  <div id="msg"></div>
+  <div id="login" class="card login">
+    <h2>Masuk</h2>
+    <label>Username<input id="u" autocomplete="username"></label>
+    <label>Password<input id="p" type="password" autocomplete="current-password"></label>
+    <button id="btnLogin">Masuk</button>
+  </div>
+  <div id="app" hidden>
+    <nav id="nav"></nav>
+    <div id="view" class="card"></div>
+  </div>
+</main>
+
+<script>
+let token = sessionStorage.getItem('t'), role = sessionStorage.getItem('r'), nama = sessionStorage.getItem('n');
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const say = (t, ok) => $('msg').innerHTML = t ? `<p class="${ok ? 'ok' : 'err'}">${esc(t)}</p>` : '';
+const qs = o => new URLSearchParams(Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null))).toString();
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api' + path, {
+    method, body: body ? JSON.stringify(body) : undefined,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }
+  });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && token) { sessionStorage.clear(); location.reload(); }
+  if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : JSON.stringify(d.detail || d));
+  return d;
+}
+
+function tbl(rows, act) {
+  if (!rows.length) return '<p>Tidak ada data.</p>';
+  const k = Object.keys(rows[0]);
+  return '<table><tr>' + k.map(x => `<th>${esc(x)}</th>`).join('') + (act ? '<th>Aksi</th>' : '') + '</tr>' +
+    rows.map(r => '<tr>' + k.map(x => `<td>${esc(r[x])}</td>`).join('') + (act ? `<td>${act(r)}</td>` : '') + '</tr>').join('') + '</table>';
+}
+
+// Tampilan daftar dengan filter + paginasi
+function listView(path, filters, act, top = '') {
+  let page = 1, hasNext = false;
+  $('view').innerHTML = top + filters.map(([id, ph]) => `<input id="f_${id}" placeholder="${ph}">`).join('') +
+    '<button id="go">Cari</button><div id="out"></div><button id="prev">Sebelumnya</button> <span id="pg"></span> <button id="next">Berikutnya</button>';
+  async function load() {
+    try {
+      const p = { page }; filters.forEach(([id]) => p[id] = $('f_' + id).value.trim());
+      const d = await api(path + '?' + qs(p));
+      hasNext = d.has_next; $('out').innerHTML = tbl(d.data, act); $('pg').textContent = 'Halaman ' + page; say('');
+    } catch (e) { say(e.message); }
+  }
+  $('go').onclick = () => { page = 1; load(); };
+  $('prev').onclick = () => { if (page > 1) { page--; load(); } };
+  $('next').onclick = () => { if (hasNext) { page++; load(); } };
+  load();
+  return load;
+}
+
+// Tampilan CRUD: form + tombol Edit/Hapus pada tiap baris
+function crudView(path, key, cols, nums, filters) {
+  const top = '<p>' + cols.map(c => `<input id="c_${c}" placeholder="${c}">`).join('') +
+    '<button id="add">Tambah</button><button id="upd">Simpan perubahan</button></p>';
+  const load = listView(path, filters, r => `<button data-fill='${esc(JSON.stringify(r))}'>Edit</button> <button data-del="${esc(r[key])}">Hapus</button>`, top);
+  const body = () => Object.fromEntries(cols.map(c => [c, nums.includes(c) ? Number($('c_' + c).value) : $('c_' + c).value.trim()]));
+  const run = async (fn) => { try { const d = await fn(); say(d.pesan, true); load(); } catch (e) { say(e.message); } };
+  $('add').onclick = () => run(() => api(path, 'POST', body()));
+  $('upd').onclick = () => run(() => api(path + '/' + body()[key], 'PUT', body()));
+  $('view').onclick = e => {
+    const b = e.target;
+    if (b.dataset.fill) { const r = JSON.parse(b.dataset.fill); cols.forEach(c => $('c_' + c).value = r[c] ?? ''); }
+    if (b.dataset.del && confirm('Hapus data ini?')) run(() => api(path + '/' + b.dataset.del, 'DELETE'));
+  };
+}
+
+const views = {
+  kelas() {
+    const act = role === 'mahasiswa' ? r => `<button data-ambil="${r.id_dosen_mk}">Ambil</button>` : null;
+    const load = listView('/kelas', [['tahun_ajaran', 'Tahun ajaran (2025/2026)'], ['semester_ajar', 'Ganjil / Genap']], act);
+    $('view').onclick = async e => {
+      const id = e.target.dataset.ambil; if (!id) return;
+      const sem = Number(prompt('Untuk semester ke berapa? (1-14)')); if (!sem) return;
+      try { const d = await api('/krs/ambil', 'POST', { id_dosen_mk: Number(id), semester: sem }); say(d.pesan, true); load(); }
+      catch (err) { say(err.message); }
+    };
+  },
+  krs() { listView('/krs', [['semester', 'Semester'], ['kode_mk', 'Kode MK'], ['nim', 'NIM']]); $('view').onclick = null; },
+  mk() {
+    if (role === 'admin') crudView('/mata-kuliah', 'kode_mk', ['kode_mk', 'nama_mk', 'sks'], ['sks'], [['q', 'Nama MK diawali...']]);
+    else { listView('/mata-kuliah', [['q', 'Nama MK diawali...']]); $('view').onclick = null; }
+  },
+  mhs() { crudView('/mhs', 'nim', ['nim', 'nama_depan', 'nama_belakang', 'jenis_kelamin', 'no_hp', 'asal'], ['nim'], [['q', 'Nama depan diawali...'], ['asal', 'Asal']]); },
+  laporan() {
+    $('view').onclick = null;
+    $('view').innerHTML = '<h3>10 mata kuliah paling banyak diambil</h3><input id="sem" placeholder="Semester (kosong = semua)"><button id="go">Tampilkan</button><div id="out"></div>';
+    $('go').onclick = async () => { try { $('out').innerHTML = tbl(await api('/laporan/top-mk?' + qs({ semester: $('sem').value }))); say(''); } catch (e) { say(e.message); } };
+  },
+  demo() {
+    $('view').onclick = null;
+    $('view').innerHTML = `<h3>Demo SQL Injection (lokal saja)</h3>
+      <p>Coba: <code>' OR '1'='1' -- </code> atau <code>' UNION SELECT id_user, username, password_hash, role FROM users -- </code></p>
+      <input id="nama" size="60" placeholder="Nama depan"> <button id="r">Versi rentan</button> <button id="a">Versi prepared statement</button>
+      <pre id="sql"></pre><div id="out"></div>`;
+    const go = ep => async () => { try { const d = await api('/demo/' + ep + '?' + qs({ nama: $('nama').value })); $('sql').textContent = d.sql; $('out').innerHTML = tbl(d.data); say(''); } catch (e) { $('sql').textContent = ''; $('out').innerHTML = ''; say(e.message); } };
+    $('r').onclick = go('rentan'); $('a').onclick = go('aman');
+  }
+};
+const menu = {
+  admin: [['kelas', 'Kelas'], ['krs', 'KRS'], ['mk', 'Mata kuliah'], ['mhs', 'Mahasiswa'], ['laporan', 'Laporan'], ['demo', 'Demo SQLi']],
+  dosen: [['kelas', 'Kelas'], ['krs', 'KRS kelas saya'], ['laporan', 'Laporan']],
+  mahasiswa: [['kelas', 'Ambil KRS'], ['krs', 'KRS saya']]
+};
+
+function showApp() {
+  $('login').hidden = true; $('app').hidden = false; $('userbox').hidden = false; $('who').textContent = `${nama} (${role})`;
+  $('nav').innerHTML = menu[role].map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('');
+  const tandai = b => document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('on', x === b));
+  tandai($('nav').firstChild);
+  $('nav').onclick = e => { if (e.target.dataset.v) { tandai(e.target); say(''); views[e.target.dataset.v](); } };
+  views[menu[role][0][0]]();
+}
+$('btnLogin').onclick = async () => {
+  try {
+    const d = await api('/login', 'POST', { username: $('u').value, password: $('p').value });
+    token = d.token; role = d.role; nama = d.username;
+    sessionStorage.setItem('t', token); sessionStorage.setItem('r', role); sessionStorage.setItem('n', nama);
+    say(''); showApp();
+  } catch (e) { say(e.message); }
+};
+$('p').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnLogin').click(); });
+$('btnOut').onclick = () => { sessionStorage.clear(); location.reload(); };
+if (token) showApp();
+</script>
+</body>
+</html>
