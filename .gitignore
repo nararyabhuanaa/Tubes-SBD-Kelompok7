@@ -6,9 +6,13 @@
 # Database backups, dumps & binary logs
 backups/
 dumps/
+backup/hasil_backup/*.sql
+backup/hasil_backup/*.sql.gz
+backup/mysql-bin.*
 *.sql.gz
 *.sql.zip
 backup_*.sql
+full_backup_*.sql
 dump_*.sql
 binlog.*
 
@@ -26,6 +30,7 @@ venv/
 
 # Logs
 *.log
+!backup/hasil_backup/backup_history.log
 
 # Generated bulk seed CSV files (Tahap 2)
 database/seed/generated/
