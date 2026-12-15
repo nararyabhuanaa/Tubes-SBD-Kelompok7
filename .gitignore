@@ -16,6 +16,7 @@ binlog.*
 *.jtl
 jmeter-report/
 report-output/
+jmeter/results/
 
 # Dependencies & virtual environments
 node_modules/

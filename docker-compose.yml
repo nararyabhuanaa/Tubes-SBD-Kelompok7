@@ -41,6 +41,8 @@ services:
     environment:
       DB_HOST: mysql
       DB_PORT: 3306
+      DB_POOL_SIZE: "25"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
     ports:
       - "8000:8000"
     depends_on:
