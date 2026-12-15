@@ -72,13 +72,15 @@ def ambil_data(sql: str, params=()) -> list[dict]:
             cur.close()
 
 
-def ubah_data(sql: str, params=()) -> None:
-    """Menjalankan INSERT/UPDATE/DELETE dalam satu transaksi."""
+def ubah_data(sql: str, params=()) -> int:
+    """Menjalankan INSERT/UPDATE/DELETE dalam satu transaksi dan mengembalikan jumlah baris terdampak."""
     with koneksi_db() as koneksi:
         cur = koneksi.cursor()
         try:
             cur.execute(sql, params)
+            affected = cur.rowcount
             koneksi.commit()
+            return affected
         except IntegrityError:
             koneksi.rollback()
             raise HTTPException(409, "Data duplikat atau masih dipakai tabel lain")
@@ -186,18 +188,21 @@ def tambah_mhs(f: FormMhs, user=Depends(user_login)):
 @app.put("/api/mhs/{nim}")
 def ubah_mhs(nim: int, f: FormMhs, user=Depends(user_login)):
     harus_role(user, "admin")
-    ubah_data(
+    affected = ubah_data(
         "UPDATE mhs SET nama_depan=%s, nama_belakang=%s, jenis_kelamin=%s, "
         "no_hp=AES_ENCRYPT(%s, %s), asal=%s WHERE nim=%s",
         (f.nama_depan, f.nama_belakang, f.jenis_kelamin, f.no_hp, AES_KEY, f.asal, nim),
     )
+    if affected == 0 and not ambil_data("SELECT 1 FROM mhs WHERE nim = %s", (nim,)):
+        raise HTTPException(404, "Mahasiswa tidak ditemukan")
     return {"pesan": "Mahasiswa diubah"}
 
 
 @app.delete("/api/mhs/{nim}")
 def hapus_mhs(nim: int, user=Depends(user_login)):
     harus_role(user, "admin")
-    ubah_data("DELETE FROM mhs WHERE nim = %s", (nim,))
+    if ubah_data("DELETE FROM mhs WHERE nim = %s", (nim,)) == 0:
+        raise HTTPException(404, "Mahasiswa tidak ditemukan")
     return {"pesan": "Mahasiswa dihapus"}
 
 
@@ -237,17 +242,20 @@ def tambah_mk(f: FormMK, user=Depends(user_login)):
 @app.put("/api/mata-kuliah/{kode}")
 def ubah_mk(kode: str, f: FormMK, user=Depends(user_login)):
     harus_role(user, "admin")
-    ubah_data(
+    affected = ubah_data(
         "UPDATE mata_kuliah SET nama_mk=%s, sks=%s WHERE kode_mk=%s",
         (f.nama_mk, f.sks, kode),
     )
+    if affected == 0 and not ambil_data("SELECT 1 FROM mata_kuliah WHERE kode_mk = %s", (kode,)):
+        raise HTTPException(404, "Mata kuliah tidak ditemukan")
     return {"pesan": "Mata kuliah diubah"}
 
 
 @app.delete("/api/mata-kuliah/{kode}")
 def hapus_mk(kode: str, user=Depends(user_login)):
     harus_role(user, "admin")
-    ubah_data("DELETE FROM mata_kuliah WHERE kode_mk = %s", (kode,))
+    if ubah_data("DELETE FROM mata_kuliah WHERE kode_mk = %s", (kode,)) == 0:
+        raise HTTPException(404, "Mata kuliah tidak ditemukan")
     return {"pesan": "Mata kuliah dihapus"}
 
 
@@ -379,9 +387,10 @@ def _pastikan_demo_aktif() -> None:
 
 
 @app.get("/api/demo/rentan")
-def demo_rentan(nama: str = Query("", max_length=300)):
+def demo_rentan(nama: str = Query("", max_length=300), user=Depends(user_login)):
     """SENGAJA RENTAN: input pengguna digabung langsung ke string SQL."""
     _pastikan_demo_aktif()
+    harus_role(user, "admin")
     sql = f"SELECT nim, nama_depan, nama_belakang, asal FROM mhs WHERE nama_depan LIKE '{nama}%'"
     try:
         return {"sql": sql, "data": ambil_data(sql)[:50]}
@@ -390,9 +399,10 @@ def demo_rentan(nama: str = Query("", max_length=300)):
 
 
 @app.get("/api/demo/aman")
-def demo_aman(nama: str = Query("", max_length=300)):
+def demo_aman(nama: str = Query("", max_length=300), user=Depends(user_login)):
     """AMAN: prepared statement, input dikirim sebagai data terpisah."""
     _pastikan_demo_aktif()
+    harus_role(user, "admin")
     with koneksi_db() as koneksi:
         cur = koneksi.cursor(prepared=True)
         try:
