@@ -19,9 +19,12 @@ MK_COUNT = 3_000
 DOSEN_COUNT = 3_000
 DMK_COUNT = 20_000
 KRS_COUNT = 1_000_000
-SEED_ADMIN_USERS = 3
+ADMIN_USERNAMES = ["admin", "admin1", "admin2"]
 SEED_DOSEN_USERS = 100
 SEED_MHS_USERS = 500
+DEFAULT_ADMIN_PASSWORD = "AdminIF0503!2026"
+DEFAULT_DOSEN_PASSWORD = "DosenIF0503!2026"
+DEFAULT_MHS_PASSWORD = "MhsIF0503!2026"
 
 ASAL_CHOICES = [
     "Bandung", "Jakarta", "Surabaya", "Bekasi", "Depok", "Bogor",
@@ -255,29 +258,36 @@ def generate_all_csv() -> None:
     print(f"  - dosen_mata_kuliah.csv : {DMK_COUNT:>10,} baris ({time.perf_counter() - t0:.2f} dtk)")
 
     t0 = time.perf_counter()
-    hash_admin = hash_password_bcrypt("AdminIF0503!2026")
-    hash_dosen = hash_password_bcrypt("DosenIF0503!2026")
-    hash_mhs = hash_password_bcrypt("MhsIF0503!2026")
+    hash_admin = hash_password_bcrypt(DEFAULT_ADMIN_PASSWORD)
+    hash_dosen = hash_password_bcrypt(DEFAULT_DOSEN_PASSWORD)
+    hash_mhs = hash_password_bcrypt(DEFAULT_MHS_PASSWORD)
 
     with open(OUT_DIR / "users.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f, quoting=csv.QUOTE_ALL, lineterminator="\n")
         writer.writerow(["username", "password_hash", "role", "nim", "nidn"])
-        writer.writerow(["admin", hash_admin, "admin", "", ""])
-        for i in range(2, SEED_ADMIN_USERS + 1):
-            writer.writerow([f"admin{i}", hash_admin, "admin", "", ""])
+        for uname in ADMIN_USERNAMES:
+            writer.writerow([uname, hash_admin, "admin", "", ""])
         for i in range(SEED_DOSEN_USERS):
             writer.writerow([f"dosen{i + 1:03d}", hash_dosen, "dosen", "", nidn_list[i]])
         for i in range(1, SEED_MHS_USERS + 1):
             writer.writerow([f"mhs{i:03d}", hash_mhs, "mahasiswa", 108072000000 + i, ""])
-    total_users = SEED_ADMIN_USERS + SEED_DOSEN_USERS + SEED_MHS_USERS
+    total_users = len(ADMIN_USERNAMES) + SEED_DOSEN_USERS + SEED_MHS_USERS
     print(f"  - users.csv             : {total_users:>10,} baris ({time.perf_counter() - t0:.2f} dtk)")
     print(f"Total waktu generate CSV  : {time.perf_counter() - t_start:.2f} detik\n")
 
 
-def load_to_mysql() -> None:
+def print_seed_credentials() -> None:
+    print("Akun uji coba tabel users (hash bcrypt, rounds=10):")
+    print(f"  - admin     : {', '.join(ADMIN_USERNAMES)} | password: {DEFAULT_ADMIN_PASSWORD}")
+    print(f"  - dosen     : dosen001..dosen{SEED_DOSEN_USERS:03d} (nidn 0401000001..0401{SEED_DOSEN_USERS:06d}) | password: {DEFAULT_DOSEN_PASSWORD}")
+    print(f"  - mahasiswa : mhs001..mhs{SEED_MHS_USERS:03d} (nim 108072000001..108072000{SEED_MHS_USERS:03d}) | password: {DEFAULT_MHS_PASSWORD}")
+
+
+def load_to_mysql(reset: bool = False) -> None:
     import mysql.connector
 
-    load_dotenv(ROOT_DIR / ".env")
+    env_path = ROOT_DIR / ".env"
+    load_dotenv(env_path)
     db_host = os.getenv("DB_HOST", "127.0.0.1")
     db_port = int(os.getenv("DB_PORT", "3306"))
     db_name = os.getenv("DB_NAME", "IF_05_03")
@@ -286,12 +296,28 @@ def load_to_mysql() -> None:
     aes_key = os.getenv("AES_SECRET_KEY", "")
 
     if not aes_key or "CHANGE_ME" in aes_key:
-        raise ValueError("AES_SECRET_KEY di file .env belum diisi dengan kunci yang valid.")
+        hint = " Salin .env.example menjadi .env terlebih dahulu." if not env_path.exists() else ""
+        raise ValueError(f"AES_SECRET_KEY di file .env belum diisi dengan kunci yang valid.{hint}")
+
+    required_csvs = [
+        "mhs.csv",
+        "mata_kuliah.csv",
+        "dosen.csv",
+        "dosen_mata_kuliah.csv",
+        "krs.csv",
+        "users.csv",
+    ]
+    missing_csvs = [name for name in required_csvs if not (OUT_DIR / name).is_file()]
+    if missing_csvs:
+        raise FileNotFoundError(
+            f"File CSV belum ditemukan di {OUT_DIR}: {', '.join(missing_csvs)}. "
+            "Jalankan skrip tanpa --load-only atau jalankan --generate-only terlebih dahulu."
+        )
 
     def mysql_path(filename: str) -> str:
-        return str((OUT_DIR / filename).resolve()).replace("\\", "/")
+        return str((OUT_DIR / filename).resolve()).replace("\\", "/").replace("'", "\\'")
 
-    print(f"=== [2/2] BULK LOAD KE MYSQL ({db_name}) ===")
+    print(f"=== [2/2] BULK LOAD KE MYSQL ({db_host}:{db_port}/{db_name}) ===")
     t_start = time.perf_counter()
 
     conn = mysql.connector.connect(
@@ -304,6 +330,36 @@ def load_to_mysql() -> None:
     )
     cursor = conn.cursor()
     try:
+        cursor.execute("SHOW VARIABLES LIKE 'local_infile'")
+        local_infile_row = cursor.fetchone()
+        if not local_infile_row or str(local_infile_row[1]).upper() not in ("ON", "1"):
+            raise RuntimeError(
+                "Variabel server MySQL 'local_infile' bernilai OFF. "
+                "Pastikan --local-infile=1 aktif di docker-compose.yml atau tambahkan local_infile=1 di my.ini (Laragon)."
+            )
+
+        target_tables = ["mhs", "mata_kuliah", "dosen", "dosen_mata_kuliah", "krs", "users"]
+        existing_counts = {}
+        for tbl in target_tables:
+            cursor.execute(f"SELECT COUNT(*) FROM {tbl}")
+            existing_counts[tbl] = cursor.fetchone()[0]
+
+        non_empty = {tbl: cnt for tbl, cnt in existing_counts.items() if cnt > 0}
+        if non_empty and not reset:
+            summary = ", ".join(f"{tbl}={cnt:,}" for tbl, cnt in non_empty.items())
+            raise RuntimeError(
+                f"Database '{db_name}' sudah berisi data ({summary}). "
+                "Bulk load dibatalkan untuk mencegah data dobel. "
+                "Jalankan ulang dengan flag --reset untuk mengosongkan tabel (TRUNCATE) lalu mengisi ulang."
+            )
+
+        if reset:
+            print("  - Mode --reset aktif: mengosongkan tabel seed (TRUNCATE)...")
+            cursor.execute("SET foreign_key_checks = 0")
+            for tbl in ["krs", "users", "dosen_mata_kuliah", "dosen", "mata_kuliah", "mhs"]:
+                cursor.execute(f"TRUNCATE TABLE {tbl}")
+            cursor.execute("SET foreign_key_checks = 1")
+
         cursor.execute("SET @aes_key = %s", (aes_key,))
         cursor.execute("SET autocommit = 0")
         cursor.execute("SET unique_checks = 0")
@@ -313,7 +369,7 @@ def load_to_mysql() -> None:
             (
                 "mhs",
                 f"""
-                LOAD DATA INFILE '{mysql_path("mhs.csv")}'
+                LOAD DATA LOCAL INFILE '{mysql_path("mhs.csv")}'
                 INTO TABLE mhs
                 FIELDS TERMINATED BY ',' ENCLOSED BY '"'
                 LINES TERMINATED BY '\\n'
@@ -325,7 +381,7 @@ def load_to_mysql() -> None:
             (
                 "mata_kuliah",
                 f"""
-                LOAD DATA INFILE '{mysql_path("mata_kuliah.csv")}'
+                LOAD DATA LOCAL INFILE '{mysql_path("mata_kuliah.csv")}'
                 INTO TABLE mata_kuliah
                 FIELDS TERMINATED BY ',' ENCLOSED BY '"'
                 LINES TERMINATED BY '\\n'
@@ -336,7 +392,7 @@ def load_to_mysql() -> None:
             (
                 "dosen",
                 f"""
-                LOAD DATA INFILE '{mysql_path("dosen.csv")}'
+                LOAD DATA LOCAL INFILE '{mysql_path("dosen.csv")}'
                 INTO TABLE dosen
                 FIELDS TERMINATED BY ',' ENCLOSED BY '"'
                 LINES TERMINATED BY '\\n'
@@ -347,7 +403,7 @@ def load_to_mysql() -> None:
             (
                 "dosen_mata_kuliah",
                 f"""
-                LOAD DATA INFILE '{mysql_path("dosen_mata_kuliah.csv")}'
+                LOAD DATA LOCAL INFILE '{mysql_path("dosen_mata_kuliah.csv")}'
                 INTO TABLE dosen_mata_kuliah
                 FIELDS TERMINATED BY ',' ENCLOSED BY '"'
                 LINES TERMINATED BY '\\n'
@@ -358,7 +414,7 @@ def load_to_mysql() -> None:
             (
                 "krs",
                 f"""
-                LOAD DATA INFILE '{mysql_path("krs.csv")}'
+                LOAD DATA LOCAL INFILE '{mysql_path("krs.csv")}'
                 INTO TABLE krs
                 FIELDS TERMINATED BY ',' ENCLOSED BY '"'
                 LINES TERMINATED BY '\\n'
@@ -370,7 +426,7 @@ def load_to_mysql() -> None:
             (
                 "users",
                 f"""
-                LOAD DATA INFILE '{mysql_path("users.csv")}'
+                LOAD DATA LOCAL INFILE '{mysql_path("users.csv")}'
                 INTO TABLE users
                 FIELDS TERMINATED BY ',' ENCLOSED BY '"'
                 LINES TERMINATED BY '\\n'
@@ -395,6 +451,7 @@ def load_to_mysql() -> None:
         cursor.execute("ANALYZE TABLE mhs, mata_kuliah, dosen, dosen_mata_kuliah, krs, users, audit_log")
         cursor.fetchall()
         print(f"Total waktu bulk load MySQL: {time.perf_counter() - t_start:.2f} detik")
+        print_seed_credentials()
     finally:
         cursor.close()
         conn.close()
@@ -404,13 +461,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generator & Bulk Load Data Skala Besar IF_05_03")
     parser.add_argument("--generate-only", action="store_true", help="Generate CSV only")
     parser.add_argument("--load-only", action="store_true", help="Load existing CSV to MySQL only")
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Kosongkan (TRUNCATE) tabel seed terlebih dahulu sebelum bulk load ulang",
+    )
     args = parser.parse_args()
 
     t_all = time.perf_counter()
     if not args.load_only:
         generate_all_csv()
     if not args.generate_only:
-        load_to_mysql()
+        load_to_mysql(reset=args.reset)
+    else:
+        print_seed_credentials()
     print(f"=== SELESAI TOTAL DALAM {time.perf_counter() - t_all:.2f} DETIK ===")
 
 
