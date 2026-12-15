@@ -100,11 +100,12 @@ function listView(path, filters, act, top = '') {
   let page = 1, hasNext = false;
   $('view').innerHTML = top + filters.map(([id, ph]) => `<input id="f_${id}" placeholder="${ph}">`).join('') +
     '<button id="go">Cari</button><div id="out"></div><button id="prev">Sebelumnya</button> <span id="pg"></span> <button id="next">Berikutnya</button>';
-  async function load() {
+  async function load(keepMsg = false) {
     try {
       const p = { page }; filters.forEach(([id]) => p[id] = $('f_' + id).value.trim());
       const d = await api(path + '?' + qs(p));
-      hasNext = d.has_next; $('out').innerHTML = tbl(d.data, act); $('pg').textContent = 'Halaman ' + page; say('');
+      hasNext = d.has_next; $('out').innerHTML = tbl(d.data, act); $('pg').textContent = 'Halaman ' + page;
+      if (!keepMsg) say('');
     } catch (e) { say(e.message); }
   }
   $('go').onclick = () => { page = 1; load(); };
@@ -120,13 +121,13 @@ function crudView(path, key, cols, nums, filters) {
     '<button id="add">Tambah</button><button id="upd">Simpan perubahan</button></p>';
   const load = listView(path, filters, r => `<button data-fill='${esc(JSON.stringify(r))}'>Edit</button> <button data-del="${esc(r[key])}">Hapus</button>`, top);
   const body = () => Object.fromEntries(cols.map(c => [c, nums.includes(c) ? Number($('c_' + c).value) : $('c_' + c).value.trim()]));
-  const run = async (fn) => { try { const d = await fn(); say(d.pesan, true); load(); } catch (e) { say(e.message); } };
+  const run = async (fn) => { try { const d = await fn(); say(d.pesan, true); load(true); } catch (e) { say(e.message); } };
   $('add').onclick = () => run(() => api(path, 'POST', body()));
-  $('upd').onclick = () => run(() => api(path + '/' + body()[key], 'PUT', body()));
+  $('upd').onclick = () => run(() => api(path + '/' + encodeURIComponent(body()[key]), 'PUT', body()));
   $('view').onclick = e => {
     const b = e.target;
     if (b.dataset.fill) { const r = JSON.parse(b.dataset.fill); cols.forEach(c => $('c_' + c).value = r[c] ?? ''); }
-    if (b.dataset.del && confirm('Hapus data ini?')) run(() => api(path + '/' + b.dataset.del, 'DELETE'));
+    if (b.dataset.del && confirm('Hapus data ini?')) run(() => api(path + '/' + encodeURIComponent(b.dataset.del), 'DELETE'));
   };
 }
 
@@ -137,11 +138,15 @@ const views = {
     $('view').onclick = async e => {
       const id = e.target.dataset.ambil; if (!id) return;
       const sem = Number(prompt('Untuk semester ke berapa? (1-14)')); if (!sem) return;
-      try { const d = await api('/krs/ambil', 'POST', { id_dosen_mk: Number(id), semester: sem }); say(d.pesan, true); load(); }
+      try { const d = await api('/krs/ambil', 'POST', { id_dosen_mk: Number(id), semester: sem }); say(d.pesan, true); load(true); }
       catch (err) { say(err.message); }
     };
   },
-  krs() { listView('/krs', [['semester', 'Semester'], ['kode_mk', 'Kode MK'], ['nim', 'NIM']]); $('view').onclick = null; },
+  krs() {
+    const f = [['semester', 'Semester'], ['kode_mk', 'Kode MK']];
+    if (role !== 'mahasiswa') f.push(['nim', 'NIM']);
+    listView('/krs', f); $('view').onclick = null;
+  },
   mk() {
     if (role === 'admin') crudView('/mata-kuliah', 'kode_mk', ['kode_mk', 'nama_mk', 'sks'], ['sks'], [['q', 'Nama MK diawali...']]);
     else { listView('/mata-kuliah', [['q', 'Nama MK diawali...']]); $('view').onclick = null; }
@@ -155,7 +160,7 @@ const views = {
   demo() {
     $('view').onclick = null;
     $('view').innerHTML = `<h3>Demo SQL Injection (lokal saja)</h3>
-      <p>Coba: <code>' OR '1'='1' -- </code> atau <code>' UNION SELECT id_user, username, password_hash, role FROM users -- </code></p>
+      <p>Coba: <code>' OR '1'='1' #</code> atau <code>' UNION SELECT id_user, username, password_hash, role FROM users #</code></p>
       <input id="nama" size="60" placeholder="Nama depan"> <button id="r">Versi rentan</button> <button id="a">Versi prepared statement</button>
       <pre id="sql"></pre><div id="out"></div>`;
     const go = ep => async () => { try { const d = await api('/demo/' + ep + '?' + qs({ nama: $('nama').value })); $('sql').textContent = d.sql; $('out').innerHTML = tbl(d.data); say(''); } catch (e) { $('sql').textContent = ''; $('out').innerHTML = ''; say(e.message); } };

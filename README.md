@@ -184,3 +184,46 @@ Pastikan `DB_HOST=127.0.0.1` di `.env` dan MySQL sudah menyala.
 | `POST /api/krs/ambil` | Transaksi: kurangi kuota dan tambah KRS |
 | `GET /api/laporan/top-mk` | Laporan 10 mata kuliah terbanyak diambil |
 | `GET /api/demo/rentan` dan `/api/demo/aman` | Demo SQL Injection (aktif jika `ENABLE_SQLI_DEMO=true`, hanya lokal) |
+
+---
+
+## Load & Stress Testing (Tahap 4)
+
+Pengujian beban menggunakan **Apache JMeter 5.6.3** (mode non-GUI) ke endpoint lokal `http://127.0.0.1:8000`.
+
+### Komponen
+
+- `jmeter/rencana.jmx` — 4 skenario (`POST /api/login`, `GET /api/krs`, `GET /api/laporan/top-mk`, `GET /api/kelas` → `POST /api/krs/ambil`) dengan `CSV Data Set Config`, `JSON Extractor`, dan `Response Assertion`.
+- `jmeter/race_condition.jmx` — Uji *race condition* 100 mahasiswa serentak (`Synchronizing Timer`) ke 1 kelas hotspot.
+- `jmeter/profiles/` — Profil beban `smoke`, `load` (30 VU), `stress60` (60 VU), `stress120` (120 VU), dan `race`.
+- `jmeter/prepare_test_data.py` — Generator CSV dinamis, aktivasi `slow_query_log`, snapshot & restore baseline.
+- `jmeter/verify_consistency.sql` & `database/optimasi_tahap4.sql` — Verifikasi konsistensi kuota, `mysql.slow_log`, dan optimasi index `idx_krs_sem_mk`.
+
+### Cara Menjalankan
+
+```powershell
+# 1. Siapkan slow_query_log, snapshot baseline, dan data CSV
+.\.venv\Scripts\python.exe jmeter\prepare_test_data.py --enable-slow-log --snapshot --generate
+
+# 2. Jalankan pengujian non-GUI & generate HTML Dashboard Report
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t jmeter\rencana.jmx -q jmeter\profiles\load.properties -l jmeter\results\load.jtl -e -o jmeter\results\load_report
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t jmeter\rencana.jmx -q jmeter\profiles\stress120.properties -l jmeter\results\stress120.jtl -e -o jmeter\results\stress120_report
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t jmeter\race_condition.jmx -q jmeter\profiles\race.properties -l jmeter\results\race.jtl -e -o jmeter\results\race_report
+
+# 3. Verifikasi konsistensi kuota & slow query log
+Get-Content jmeter\verify_consistency.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot --table
+
+# 4. Terapkan covering index & bersihkan transaksi uji setelah selesai
+Get-Content database\optimasi_tahap4.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot
+.\.venv\Scripts\python.exe jmeter\prepare_test_data.py --restore
+```
+
+### Ringkasan Hasil
+
+| Profil | Samples | Throughput | Avg | P95 | Error % | Konsistensi |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| Load Test (30 VU, Before) | 5.855 | 64,45 req/s | 139,85 ms | 283,20 ms | 0,00% | `sisa_kuota < 0` = 0 |
+| Stress Test (60 VU, Before) | 6.336 | 69,42 req/s | 542,31 ms | 1.277,45 ms | 0,00% | `sisa_kuota < 0` = 0 |
+| Stress Test (120 VU, Before) | 6.421 | 69,28 req/s | 1.318,85 ms | 2.211,90 ms | 0,00% | `sisa_kuota < 0` = 0, `selisih` = 0 |
+| Race Condition (100 VU, kuota 15) | 200 | 19,35 req/s | 452,28 ms | 870,90 ms | 0,00% | `15` HTTP `201`, `85` HTTP `409`, `sisa_kuota` = 0 |
+| **Stress Test (120 VU, After)** | **16.548** | **184,50 req/s** | **445,75 ms** | **897,00 ms** | **0,00%** | `sisa_kuota < 0` = 0, `selisih` = 0 |
