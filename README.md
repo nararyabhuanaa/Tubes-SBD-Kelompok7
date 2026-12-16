@@ -227,3 +227,33 @@ Get-Content database\optimasi_tahap4.sql -Raw | docker exec -i tubes_sbd_mysql m
 | Stress Test (120 VU, Before) | 6.421 | 69,28 req/s | 1.318,85 ms | 2.211,90 ms | 0,00% | `sisa_kuota < 0` = 0, `selisih` = 0 |
 | Race Condition (100 VU, kuota 15) | 200 | 19,35 req/s | 452,28 ms | 870,90 ms | 0,00% | `15` HTTP `201`, `85` HTTP `409`, `sisa_kuota` = 0 |
 | **Stress Test (120 VU, After)** | **16.548** | **184,50 req/s** | **445,75 ms** | **897,00 ms** | **0,00%** | `sisa_kuota < 0` = 0, `selisih` = 0 |
+
+---
+
+## Backup & Recovery (Tahap 5)
+
+Pengujian pencadangan otomatis (*automated backup*) dan pemulihan titik waktu (*Point-in-Time Recovery* / PITR) dijalankan pada database `IF_05_03` di dalam container Docker `tubes_sbd_mysql` (`log_bin = ON`, `binlog_format = ROW`).
+
+### Komponen
+
+- `backup/backup_auto.sh` — Skrip backup otomatis harian menggunakan `mysqldump` (`--single-transaction`, `--master-data=2`, `--flush-logs`), kompresi `.sql.gz`, retensi 7 hari, dan pencatatan log ke `backup/hasil_backup/backup_history.log`.
+- `backup/hasil_backup/` — Direktori penyimpanan arsip backup terkompresi (`.sql.gz`) dan riwayat eksekusi `backup_history.log`.
+- `docs/tahap5_backup_recovery.md` — Dokumentasi lengkap strategi backup, simulasi bencana, langkah PITR, dan analisis RPO/RTO.
+
+### Cara Menjalankan
+
+```bash
+# 1. Jalankan skrip backup otomatis (kompresi gzip + rotasi retensi 7 hari)
+chmod +x backup/backup_auto.sh
+./backup/backup_auto.sh
+
+# 2. Catat checksum referensi & simulasi bencana (DROP TABLE krs pada 2026-12-15 17:14:14)
+docker exec -i tubes_sbd_mysql mysql -uroot -e "USE IF_05_03; CHECKSUM TABLE audit_log, dosen, dosen_mata_kuliah, krs, mata_kuliah, mhs, users;"
+
+# 3. Restore full backup awal & replay binary log hingga sebelum bencana (PITR)
+docker exec -i tubes_sbd_mysql mysql -uroot IF_05_03 < backup/hasil_backup/full_backup_awal.sql
+docker cp tubes_sbd_mysql:/var/lib/mysql/mysql-bin.000006 backup/mysql-bin.000006
+/Applications/XAMPP/xamppfiles/bin/mysqlbinlog --no-defaults --stop-datetime="2026-12-15 17:14:14" backup/mysql-bin.000006 | docker exec -i tubes_sbd_mysql mysql -uroot IF_05_03
+
+# 4. Verifikasi ulang seluruh tabel & nilai checksum pasca-PITR
+docker exec -i tubes_sbd_mysql mysql -uroot -e "USE IF_05_03; SHOW TABLES; CHECKSUM TABLE audit_log, dosen, dosen_mata_kuliah, krs, mata_kuliah, mhs, users;"
