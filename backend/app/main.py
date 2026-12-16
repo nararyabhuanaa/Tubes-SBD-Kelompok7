@@ -37,8 +37,8 @@ pool = pooling.MySQLConnectionPool(
     pool_size=int(os.getenv("DB_POOL_SIZE", "20")),
     host=os.getenv("DB_HOST", "localhost"),
     port=int(os.getenv("DB_PORT", "3306")),
-    user=os.environ["DB_USER"],
-    password=os.environ["DB_PASSWORD"],
+    user=os.getenv("APP_DB_USER") or os.environ["DB_USER"],
+    password=os.getenv("APP_DB_PASSWORD", "") if os.getenv("APP_DB_USER") else os.environ["DB_PASSWORD"],
     database=os.getenv("DB_NAME", "IF_05_03"),
 )
 

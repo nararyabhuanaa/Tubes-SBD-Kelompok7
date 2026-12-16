@@ -52,7 +52,8 @@ Copy-Item .env.example .env
 
 Lalu sesuaikan nilainya di `.env`:
 
-- `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` — kredensial koneksi MySQL (default: `127.0.0.1:3306`, database `IF_05_03`). Jika MySQL Laragon lokal sedang berjalan di port `3306`, ubah `DB_PORT=3307` agar tidak bentrok dengan container Docker.
+- `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` — kredensial koneksi MySQL untuk administrasi/seeding (default: `127.0.0.1:3306`, database `IF_05_03`). Jika MySQL Laragon lokal sedang berjalan di port `3306`, ubah `DB_PORT=3307` agar tidak bentrok dengan container Docker.
+- `APP_DB_USER`, `APP_DB_PASSWORD` — kredensial akun MySQL khusus aplikasi berhak minimal (`siakad_app` / `SiakadApp!2026`, dibentuk oleh `database/keamanan_tahap6.sql`).
 - `AES_SECRET_KEY` — kunci rahasia (minimal 32 karakter) untuk enkripsi `mhs.no_hp` (`AES_ENCRYPT`). **Wajib identik** dengan kunci yang dipakai backend untuk `AES_DECRYPT`.
 - `JWT_SECRET` — kunci rahasia autentikasi aplikasi web (Tahap 3).
 
@@ -63,14 +64,14 @@ Lalu sesuaikan nilainya di `.env`:
 Untuk memulai container MySQL 8.0.30 (`IF_05_03` otomatis diinisialisasi dari `database/schema.sql`, lengkap dengan `--local-infile=1` dan binary logging):
 
 ```powershell
-docker compose up -d
+docker compose up -d mysql
 ```
 
 Untuk mengulang dari kondisi bersih (menghapus volume database Docker dan membuat ulang skema dari awal):
 
 ```powershell
 docker compose down -v
-docker compose up -d
+docker compose up -d mysql
 ```
 
 Pastikan status container sudah `healthy` sebelum menjalankan generator:
@@ -140,18 +141,26 @@ Aplikasi SIAKAD & KRS: **Python FastAPI** (backend), **HTML + JavaScript** (fron
 
 ### Cara menjalankan (Docker Compose)
 
-1. Siapkan `.env` (salin dari `.env.example`, isi `DB_PASSWORD`, `AES_SECRET_KEY`, `JWT_SECRET`).
-2. Nyalakan MySQL dan aplikasi:
-   ```
-   docker compose up -d --build
+1. Siapkan `.env` (salin dari `.env.example`, isi `DB_PASSWORD`, `AES_SECRET_KEY`, `JWT_SECRET`, serta `APP_DB_USER=siakad_app` dan `APP_DB_PASSWORD=SiakadApp!2026`).
+2. Nyalakan MySQL terlebih dahulu:
+   ```powershell
+   docker compose up -d mysql
    ```
 3. Isi data (sekali saja, lihat bagian generator di atas):
-   ```
+   ```powershell
    python database/seed/generate_data.py
    ```
-4. Buka http://localhost:8000 (aplikasi) atau http://localhost:8000/docs (dokumentasi API).
-5. Login memakai akun pada bagian **Daftar Akun Uji Coba** (misalnya `admin` / `AdminIF0503!2026`).
-6. Untuk demo SQL Injection, tambahkan `ENABLE_SQLI_DEMO=true` di `.env`, lalu jalankan ulang `docker compose up -d --build`. Matikan lagi setelah demo, karena endpoint tersebut sengaja rentan dan hanya untuk lokal.
+4. Terapkan konfigurasi keamanan Tahap 6 agar akun aplikasi `siakad_app` (dan RBAC/VIEW/trigger) terbentuk:
+   ```powershell
+   Get-Content database/keamanan_tahap6.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot
+   ```
+5. Jalankan seluruh layanan termasuk aplikasi web:
+   ```powershell
+   docker compose up -d --build
+   ```
+6. Buka http://localhost:8000 (aplikasi) atau http://localhost:8000/docs (dokumentasi API).
+7. Login memakai akun pada bagian **Daftar Akun Uji Coba** (misalnya `admin` / `AdminIF0503!2026`).
+8. Untuk demo SQL Injection, tambahkan `ENABLE_SQLI_DEMO=true` di `.env`, lalu jalankan ulang `docker compose up -d --build`. Matikan lagi setelah demo, karena endpoint tersebut sengaja rentan dan hanya untuk lokal.
 
 > **Catatan keamanan (Tahap 6):** Koneksi backend ke MySQL menggunakan akun khusus aplikasi (`siakad_app`) dengan hak akses minimal (*least privilege*) yang diatur melalui variabel di `.env`, bukan akun superuser `root`. Password pengguna disimpan dalam bentuk hash `bcrypt`, nomor HP mahasiswa (`mhs.no_hp`) dienkripsi menggunakan `AES_ENCRYPT`, seluruh query utama memakai *prepared statement* untuk mencegah SQL Injection, dan perubahan data dicatat ke `audit_log`.
 
@@ -238,7 +247,6 @@ Pengujian pencadangan otomatis (*automated backup*) dan pemulihan titik waktu (*
 
 - `backup/backup_auto.sh` — Skrip backup otomatis harian menggunakan `mysqldump` (`--single-transaction`, `--master-data=2`, `--flush-logs`), kompresi `.sql.gz`, retensi 7 hari, dan pencatatan log ke `backup/hasil_backup/backup_history.log`.
 - `backup/hasil_backup/` — Direktori penyimpanan arsip backup terkompresi (`.sql.gz`) dan riwayat eksekusi `backup_history.log`.
-- `docs/tahap5_backup_recovery.md` — Dokumentasi lengkap strategi backup, simulasi bencana, langkah PITR, dan analisis RPO/RTO.
 
 ### Cara Menjalankan
 
@@ -261,54 +269,47 @@ docker exec -i tubes_sbd_mysql mysql -uroot -e "USE IF_05_03; SHOW TABLES; CHECK
 
 ---
 
-## Keamanan Basis Data (Tahap 6)
+## Keamanan Basis Data & Aplikasi (Tahap 6)
 
-Implementasi keamanan lapis basis data pada `IF_05_03` mencakup pemisahan hak akses berbasis peran (*Role-Based Access Control* / RBAC), akun khusus aplikasi berprinsip *Least Privilege*, pembatasan kolom sensitif menggunakan `VIEW`, enkripsi data sensitif (`AES_ENCRYPT`), serta pencatatan riwayat perubahan otomatis (*audit trail*).
+Penguatan keamanan pada `IF_05_03` diterapkan pada dua lapisan, yaitu **lapisan basis data MySQL 8.x (`InnoDB`)** dan **lapisan aplikasi backend (FastAPI)**:
 
 ### Komponen
 
-- `database/keamanan_tahap6.sql` — Skrip pembuatan 3 role (`role_admin_db`, `role_dosen`, `role_mahasiswa`), user database (`admin_akademik`, `dosen_db`, `mhs_db`), akun khusus aplikasi (`siakad_app`), `VIEW` `v_mhs_publik`, serta *trigger* audit `krs` ke tabel `audit_log`.
-- `docs/tahap6_keamanan.md` — Dokumentasi lengkap konsep CIA Triad, matriks RBAC, konfigurasi *Least Privilege*, dan hasil pengujian keamanan database.
+- `database/keamanan_tahap6.sql` — Skrip pembuatan 3 role (`role_admin_db`, `role_dosen`, `role_mahasiswa`), user database (`admin_akademik` termasuk `WITH GRANT OPTION`, `dosen_db`, `mhs_db`), akun khusus aplikasi berprinsip *least privilege* (`siakad_app`), `VIEW` `v_mhs_publik`, serta *trigger* audit `krs` ke tabel `audit_log`.
 
-### Cara Menjalankan
+### Mekanisme Keamanan yang Diterapkan
 
-```bash
+- **RBAC & Pembatasan Kolom (`VIEW`):** Pemisahan hak akses 3 role beserta izin tingkat kolom (`UPDATE (nilai)` pada `krs`, `UPDATE (no_hp)` pada `mhs`), 1 izin `WITH GRANT OPTION` pada `audit_log` untuk `admin_akademik`, serta `v_mhs_publik` yang menyembunyikan kolom `no_hp`.
+- **Akun Khusus Aplikasi (`siakad_app` — Least Privilege):** Koneksi *connection pool* backend terhubung ke `IF_05_03` menggunakan `siakad_app` (bukan `root`), dengan kredensial dimuat dari `.env` (`APP_DB_USER`, `APP_DB_PASSWORD`) dan hanya diberi hak DML minimal per tabel (tanpa hak DDL `DROP`/`ALTER`).
+- **Enkripsi Data Sensitif (`mhs.no_hp`):** Disimpan bertipe `VARBINARY(255)` menggunakan `AES_ENCRYPT` dan didekripsi via `AES_DECRYPT` dengan kunci `AES_SECRET_KEY` dari `.env`.
+- **Hashing Kata Sandi (`bcrypt`) & Manajemen Rahasia:** Password pada tabel `users` di-hash dengan `bcrypt` (`$2b$10$...`) dan diverifikasi via `bcrypt.checkpw`. Seluruh rahasia (`AES_SECRET_KEY`, `JWT_SECRET`, kredensial DB) disimpan di `.env` yang diabaikan `.gitignore` (repo hanya menyimpan `.env.example`).
+- **Validasi Input & Pencegahan SQL Injection:** Validasi payload menggunakan model Pydantic dan seluruh query produksi memakai *prepared statement* terparameterisasi (`%s`). Endpoint `/api/demo/rentan` dan `/api/demo/aman` hanya aktif jika `ENABLE_SQLI_DEMO=true` (hanya lokal).
+- **Audit Trail (`audit_log` & Trigger):** Trigger `trg_audit_krs_insert`, `trg_audit_krs_update`, dan `trg_audit_krs_delete` otomatis mencatat pelaku (`USER()`), aksi, ID record, serta `detail_lama` dan `detail_baru` dalam format `JSON_OBJECT`.
+
+### Cara Menjalankan & Verifikasi
+
+```powershell
 # 1. Terapkan konfigurasi RBAC, Least Privilege, VIEW, dan Trigger Audit ke MySQL
-docker exec -i tubes_sbd_mysql mysql -uroot < database/keamanan_tahap6.sql
+Get-Content database/keamanan_tahap6.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot
 
-# 2. Verifikasi hak akses akun khusus aplikasi (siakad_app)
+# 2. Verifikasi hak akses akun khusus aplikasi (siakad_app) & koneksi aktif
 docker exec -i tubes_sbd_mysql mysql -uroot -e "SHOW GRANTS FOR 'siakad_app'@'%';"
+docker exec -i tubes_sbd_mysql mysql -uroot -e "SHOW PROCESSLIST;"
 
-# 3. Verifikasi dekripsi kolom sensitif mhs.no_hp & pengujian akses VIEW
-docker exec -i tubes_sbd_mysql mysql -uroot -e "USE IF_05_03; SELECT nim, nama_depan, HEX(no_hp) AS terenkripsi, CAST(AES_DECRYPT(no_hp, 'TubesSBD_IF0503_Kel7_AES256_Key!2026') AS CHAR) AS dekripsi FROM mhs LIMIT 3;"
+# 3. Verifikasi dekripsi kolom sensitif mhs.no_hp (ganti <AES_SECRET_KEY> dengan nilai di .env)
+docker exec -i tubes_sbd_mysql mysql -uroot -e "USE IF_05_03; SELECT nim, nama_depan, HEX(no_hp) AS terenkripsi, CAST(AES_DECRYPT(no_hp, '<AES_SECRET_KEY>') AS CHAR) AS dekripsi FROM mhs LIMIT 3;"
+
+# 4. Verifikasi akses VIEW oleh mhs_db
 docker exec -i tubes_sbd_mysql mysql -umhs_db -p'MhsDb!2026' -e "USE IF_05_03; SELECT * FROM v_mhs_publik LIMIT 3;"
 ```
 
-### Ringkasan Hasil
+### Ringkasan Hasil Pengujian
 
 | Mekanisme Keamanan | Objek / Akun | Hasil Pengujian |
 | :--- | :--- | :--- |
 | **RBAC & `VIEW`** | `mhs_db` (`role_mahasiswa`), `v_mhs_publik` | Akses baca `v_mhs_publik` berhasil; akses langsung kolom `mhs.no_hp` dan `DELETE mata_kuliah` ditolak (`ERROR 1142`). |
-| **RBAC & `REVOKE`** | `dosen_db` (`role_dosen`), `role_mahasiswa` | Baca & `UPDATE (nilai)` pada `krs` berhasil; `DELETE krs` ditolak (`ERROR 1142`); pencabutan izin `REVOKE INSERT` langsung efektif. |
-| **Least Privilege** | `siakad_app@'%'` | Aplikasi web berjalan tanpa akun `root` dengan hak DML minimal per tabel (tanpa hak DDL `DROP`/`ALTER`). |
-| **Enkripsi Data** | `mhs.no_hp` (`VARBINARY(255)`) | Tersimpan dalam bentuk heksadesimal terenkripsi (`AES_ENCRYPT`) dan berhasil didekripsi dengan kunci `.env`. |
+| **RBAC, `WITH GRANT OPTION`, & `REVOKE`** | `admin_akademik`, `dosen_db`, `role_mahasiswa` | `admin_akademik` memiliki `SELECT ON audit_log WITH GRANT OPTION`; `dosen_db` dapat baca/`UPDATE (nilai)` `krs` dan ditolak `DELETE krs` (`ERROR 1142`); `REVOKE INSERT` pada `role_mahasiswa` langsung efektif. |
+| **Least Privilege** | `siakad_app@'%'` | `SHOW PROCESSLIST` dan `SHOW GRANTS` membuktikan backend terhubung via `siakad_app` (bukan `root`) hanya dengan hak DML minimal. |
+| **Enkripsi & Hashing** | `mhs.no_hp`, `users.password_hash` | `mhs.no_hp` tersimpan heksadesimal (`AES_ENCRYPT`) dan berhasil didekripsi dengan kunci `.env`; password tersimpan sebagai hash `bcrypt` (`$2b$10$...`). |
+| **SQL Injection & Validasi** | `/api/demo/rentan` vs `/api/demo/aman`, Pydantic | Payload `' OR '1'='1' --` dan `' UNION SELECT ... FROM users --` berhasil mengekstrak data pada endpoint rentan, namun gagal (*Tidak ada data*) pada *prepared statement*; endpoint demo tertutup (`404`) saat `ENABLE_SQLI_DEMO=false`. |
 | **Audit Trail** | `audit_log` & Trigger `krs` | Setiap operasi `INSERT`, `UPDATE`, dan `DELETE` pada `krs` otomatis tercatat lengkap dengan payload `JSON_OBJECT`. |
-
-## Keamanan Basis Data & Aplikasi (Tahap 6)
-
-Penguatan keamanan diterapkan pada dua sisi, yaitu lapisan aplikasi backend (FastAPI) dan lapisan basis data MySQL 8.x (`InnoDB`):
-
-### Mekanisme Keamanan yang Diterapkan
-
-- **Akun Khusus Aplikasi (`siakad_app`):** Koneksi *connection pool* backend terhubung ke database `IF_05_03` menggunakan user `siakad_app` (bukan `root`), dengan kredensial yang dimuat dari `.env` dan diteruskan melalui `docker-compose.yml`.
-- **Enkripsi Data Sensitif (`mhs.no_hp`):** Kolom nomor telepon mahasiswa disimpan bertipe `VARBINARY(255)` menggunakan `AES_ENCRYPT` saat insert/update dan didekripsi dengan `AES_DECRYPT` menggunakan `AES_SECRET_KEY` dari `.env`.
-- **Hashing Kata Sandi (`bcrypt`):** Password pada tabel `users` di-hash menggunakan `bcrypt` (`$2b$10$...`) dan diverifikasi saat login via `bcrypt.checkpw` tanpa menyimpan maupun mengembalikan password *plaintext*.
-- **Manajemen Rahasia (`.env` & `.gitignore`):** Kunci `AES_SECRET_KEY`, `JWT_SECRET`, dan kredensial database disimpan di `.env` (diabaikan oleh `.gitignore`), sementara repositori hanya menyimpan `.env.example`.
-- **Pencegahan SQL Injection:** Validasi payload dilakukan dengan model Pydantic, dan seluruh query parameterisasi menggunakan *prepared statement* (`%s` / cursor terparameterisasi). Endpoint `/api/demo/rentan` dan `/api/demo/aman` hanya aktif jika `ENABLE_SQLI_DEMO=true` dan wajib dimatikan kembali setelah pengujian.
-- **Audit Log & RBAC:** Hak akses dibatasi per *role* (`admin`, `dosen`, `mahasiswa`) di sisi backend maupun database, serta perubahan data kritis dicatat pada tabel `audit_log`.
-
-### Verifikasi Koneksi Akun `siakad_app`
-
-```powershell
-docker exec -it tubes_sbd_mysql mysql -uroot -e "SHOW PROCESSLIST;"
-```

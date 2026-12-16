@@ -95,7 +95,7 @@ FOR EACH ROW
 BEGIN
     INSERT INTO audit_log (pelaku, aksi, nama_tabel, id_record, detail_lama, detail_baru)
     VALUES (
-        CURRENT_USER(),
+        USER(),
         'INSERT',
         'krs',
         CAST(NEW.id_krs AS CHAR),
@@ -110,7 +110,7 @@ FOR EACH ROW
 BEGIN
     INSERT INTO audit_log (pelaku, aksi, nama_tabel, id_record, detail_lama, detail_baru)
     VALUES (
-        CURRENT_USER(),
+        USER(),
         'UPDATE',
         'krs',
         CAST(NEW.id_krs AS CHAR),
@@ -125,7 +125,7 @@ FOR EACH ROW
 BEGIN
     INSERT INTO audit_log (pelaku, aksi, nama_tabel, id_record, detail_lama, detail_baru)
     VALUES (
-        CURRENT_USER(),
+        USER(),
         'DELETE',
         'krs',
         CAST(OLD.id_krs AS CHAR),
