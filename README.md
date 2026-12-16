@@ -153,7 +153,7 @@ Aplikasi SIAKAD & KRS: **Python FastAPI** (backend), **HTML + JavaScript** (fron
 5. Login memakai akun pada bagian **Daftar Akun Uji Coba** (misalnya `admin` / `AdminIF0503!2026`).
 6. Untuk demo SQL Injection, tambahkan `ENABLE_SQLI_DEMO=true` di `.env`, lalu jalankan ulang `docker compose up -d --build`. Matikan lagi setelah demo, karena endpoint tersebut sengaja rentan dan hanya untuk lokal.
 
-> **Catatan:** untuk pengembangan lokal, aplikasi memakai `DB_USER=root`. Pada versi akhir, ganti dengan akun MySQL khusus aplikasi berhak minimal (Tahap 6).
+> **Catatan keamanan (Tahap 6):** Koneksi backend ke MySQL menggunakan akun khusus aplikasi (`siakad_app`) dengan hak akses minimal (*least privilege*) yang diatur melalui variabel di `.env`, bukan akun superuser `root`. Password pengguna disimpan dalam bentuk hash `bcrypt`, nomor HP mahasiswa (`mhs.no_hp`) dienkripsi menggunakan `AES_ENCRYPT`, seluruh query utama memakai *prepared statement* untuk mencegah SQL Injection, dan perubahan data dicatat ke `audit_log`.
 
 ### Cara menjalankan tanpa Docker untuk backend
 
@@ -293,3 +293,22 @@ docker exec -i tubes_sbd_mysql mysql -umhs_db -p'MhsDb!2026' -e "USE IF_05_03; S
 | **Least Privilege** | `siakad_app@'%'` | Aplikasi web berjalan tanpa akun `root` dengan hak DML minimal per tabel (tanpa hak DDL `DROP`/`ALTER`). |
 | **Enkripsi Data** | `mhs.no_hp` (`VARBINARY(255)`) | Tersimpan dalam bentuk heksadesimal terenkripsi (`AES_ENCRYPT`) dan berhasil didekripsi dengan kunci `.env`. |
 | **Audit Trail** | `audit_log` & Trigger `krs` | Setiap operasi `INSERT`, `UPDATE`, dan `DELETE` pada `krs` otomatis tercatat lengkap dengan payload `JSON_OBJECT`. |
+
+## Keamanan Basis Data & Aplikasi (Tahap 6)
+
+Penguatan keamanan diterapkan pada dua sisi, yaitu lapisan aplikasi backend (FastAPI) dan lapisan basis data MySQL 8.x (`InnoDB`):
+
+### Mekanisme Keamanan yang Diterapkan
+
+- **Akun Khusus Aplikasi (`siakad_app`):** Koneksi *connection pool* backend terhubung ke database `IF_05_03` menggunakan user `siakad_app` (bukan `root`), dengan kredensial yang dimuat dari `.env` dan diteruskan melalui `docker-compose.yml`.
+- **Enkripsi Data Sensitif (`mhs.no_hp`):** Kolom nomor telepon mahasiswa disimpan bertipe `VARBINARY(255)` menggunakan `AES_ENCRYPT` saat insert/update dan didekripsi dengan `AES_DECRYPT` menggunakan `AES_SECRET_KEY` dari `.env`.
+- **Hashing Kata Sandi (`bcrypt`):** Password pada tabel `users` di-hash menggunakan `bcrypt` (`$2b$10$...`) dan diverifikasi saat login via `bcrypt.checkpw` tanpa menyimpan maupun mengembalikan password *plaintext*.
+- **Manajemen Rahasia (`.env` & `.gitignore`):** Kunci `AES_SECRET_KEY`, `JWT_SECRET`, dan kredensial database disimpan di `.env` (diabaikan oleh `.gitignore`), sementara repositori hanya menyimpan `.env.example`.
+- **Pencegahan SQL Injection:** Validasi payload dilakukan dengan model Pydantic, dan seluruh query parameterisasi menggunakan *prepared statement* (`%s` / cursor terparameterisasi). Endpoint `/api/demo/rentan` dan `/api/demo/aman` hanya aktif jika `ENABLE_SQLI_DEMO=true` dan wajib dimatikan kembali setelah pengujian.
+- **Audit Log & RBAC:** Hak akses dibatasi per *role* (`admin`, `dosen`, `mahasiswa`) di sisi backend maupun database, serta perubahan data kritis dicatat pada tabel `audit_log`.
+
+### Verifikasi Koneksi Akun `siakad_app`
+
+```powershell
+docker exec -it tubes_sbd_mysql mysql -uroot -e "SHOW PROCESSLIST;"
+```
