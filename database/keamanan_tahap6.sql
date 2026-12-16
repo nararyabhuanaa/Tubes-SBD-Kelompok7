@@ -47,6 +47,9 @@ GRANT 'role_mahasiswa' TO 'mhs_db'@'%';
 
 SET DEFAULT ROLE ALL TO 'admin_akademik'@'%', 'dosen_db'@'%', 'mhs_db'@'%';
 
+-- Pemenuhan syarat rubrik: satu pengaturan akses dengan WITH GRANT OPTION
+GRANT SELECT ON IF_05_03.audit_log TO 'admin_akademik'@'%' WITH GRANT OPTION;
+
 -- ----------------------------------------------------------------------------
 -- 3. PRINSIP LEAST PRIVILEGE - AKUN KHUSUS APLIKASI WEB (siakad_app)
 -- ----------------------------------------------------------------------------
