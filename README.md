@@ -257,3 +257,39 @@ docker cp tubes_sbd_mysql:/var/lib/mysql/mysql-bin.000006 backup/mysql-bin.00000
 
 # 4. Verifikasi ulang seluruh tabel & nilai checksum pasca-PITR
 docker exec -i tubes_sbd_mysql mysql -uroot -e "USE IF_05_03; SHOW TABLES; CHECKSUM TABLE audit_log, dosen, dosen_mata_kuliah, krs, mata_kuliah, mhs, users;"
+```
+
+---
+
+## Keamanan Basis Data (Tahap 6)
+
+Implementasi keamanan lapis basis data pada `IF_05_03` mencakup pemisahan hak akses berbasis peran (*Role-Based Access Control* / RBAC), akun khusus aplikasi berprinsip *Least Privilege*, pembatasan kolom sensitif menggunakan `VIEW`, enkripsi data sensitif (`AES_ENCRYPT`), serta pencatatan riwayat perubahan otomatis (*audit trail*).
+
+### Komponen
+
+- `database/keamanan_tahap6.sql` — Skrip pembuatan 3 role (`role_admin_db`, `role_dosen`, `role_mahasiswa`), user database (`admin_akademik`, `dosen_db`, `mhs_db`), akun khusus aplikasi (`siakad_app`), `VIEW` `v_mhs_publik`, serta *trigger* audit `krs` ke tabel `audit_log`.
+- `docs/tahap6_keamanan.md` — Dokumentasi lengkap konsep CIA Triad, matriks RBAC, konfigurasi *Least Privilege*, dan hasil pengujian keamanan database.
+
+### Cara Menjalankan
+
+```bash
+# 1. Terapkan konfigurasi RBAC, Least Privilege, VIEW, dan Trigger Audit ke MySQL
+docker exec -i tubes_sbd_mysql mysql -uroot < database/keamanan_tahap6.sql
+
+# 2. Verifikasi hak akses akun khusus aplikasi (siakad_app)
+docker exec -i tubes_sbd_mysql mysql -uroot -e "SHOW GRANTS FOR 'siakad_app'@'%';"
+
+# 3. Verifikasi dekripsi kolom sensitif mhs.no_hp & pengujian akses VIEW
+docker exec -i tubes_sbd_mysql mysql -uroot -e "USE IF_05_03; SELECT nim, nama_depan, HEX(no_hp) AS terenkripsi, CAST(AES_DECRYPT(no_hp, 'TubesSBD_IF0503_Kel7_AES256_Key!2026') AS CHAR) AS dekripsi FROM mhs LIMIT 3;"
+docker exec -i tubes_sbd_mysql mysql -umhs_db -p'MhsDb!2026' -e "USE IF_05_03; SELECT * FROM v_mhs_publik LIMIT 3;"
+```
+
+### Ringkasan Hasil
+
+| Mekanisme Keamanan | Objek / Akun | Hasil Pengujian |
+| :--- | :--- | :--- |
+| **RBAC & `VIEW`** | `mhs_db` (`role_mahasiswa`), `v_mhs_publik` | Akses baca `v_mhs_publik` berhasil; akses langsung kolom `mhs.no_hp` dan `DELETE mata_kuliah` ditolak (`ERROR 1142`). |
+| **RBAC & `REVOKE`** | `dosen_db` (`role_dosen`), `role_mahasiswa` | Baca & `UPDATE (nilai)` pada `krs` berhasil; `DELETE krs` ditolak (`ERROR 1142`); pencabutan izin `REVOKE INSERT` langsung efektif. |
+| **Least Privilege** | `siakad_app@'%'` | Aplikasi web berjalan tanpa akun `root` dengan hak DML minimal per tabel (tanpa hak DDL `DROP`/`ALTER`). |
+| **Enkripsi Data** | `mhs.no_hp` (`VARBINARY(255)`) | Tersimpan dalam bentuk heksadesimal terenkripsi (`AES_ENCRYPT`) dan berhasil didekripsi dengan kunci `.env`. |
+| **Audit Trail** | `audit_log` & Trigger `krs` | Setiap operasi `INSERT`, `UPDATE`, dan `DELETE` pada `krs` otomatis tercatat lengkap dengan payload `JSON_OBJECT`. |
