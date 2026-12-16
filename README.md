@@ -9,12 +9,6 @@ Repositori ini berisi implementasi aplikasi web sederhana beserta pengujian perf
 
 ---
 
-## Entity Relationship Diagram (ERD)
-
-![ERD](docs/erd.png)
-
----
-
 ## Anggota Kelompok
 
 | No  | Nama Lengkap                     | NIM            | Pembagian Tugas                                                                                                         |
@@ -37,6 +31,14 @@ Aplikasi ini mengelola data akademik dasar meliputi data mahasiswa (`mhs`), mata
 - **Data Generator:** Python + Faker (`id_ID`) + `LOAD DATA LOCAL INFILE`
 - **Load & Stress Testing:** Apache JMeter
 - **Containerization:** Docker & Docker Compose
+
+---
+
+## Desain Database & Entity Relationship Diagram (Tahap 1)
+
+Skema database `IF_05_03` didefinisikan pada `database/schema.sql` dan `docs/erd.dbml`, terdiri dari **7 tabel InnoDB** (`mhs`, `mata_kuliah`, `dosen`, `dosen_mata_kuliah`, `krs`, `users`, `audit_log`) lengkap dengan *Primary Key*, *Foreign Key*, *Check Constraint*, *Unique Constraint*, dan indeks strategis.
+
+![ERD](docs/erd.png)
 
 ---
 
