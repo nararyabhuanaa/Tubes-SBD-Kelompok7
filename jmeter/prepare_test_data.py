@@ -64,11 +64,14 @@ def save_snapshot() -> None:
             "FROM dosen_mata_kuliah"
         )
         dmk_info = cur.fetchone()
+        cur.execute("SELECT MAX(id_log) AS max_id_log FROM audit_log")
+        log_info = cur.fetchone()
         snapshot = {
             "max_id_krs": int(krs_info["max_id_krs"] or 0),
             "total_krs": int(krs_info["total_krs"] or 0),
             "min_sisa_kuota": int(dmk_info["min_sisa"] or 0),
             "total_sisa_kuota": int(dmk_info["total_sisa"] or 0),
+            "max_id_log": int(log_info["max_id_log"] or 0),
         }
         SNAPSHOT_FILE.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
         print(f"Snapshot baseline disimpan ke {SNAPSHOT_FILE}:")
@@ -85,6 +88,7 @@ def restore_baseline() -> None:
         )
     snap = json.loads(SNAPSHOT_FILE.read_text(encoding="utf-8"))
     max_id_krs = int(snap["max_id_krs"])
+    max_id_log = int(snap.get("max_id_log", 0))
 
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
@@ -96,6 +100,9 @@ def restore_baseline() -> None:
         )
         affected = cur.fetchall()
         if not affected:
+            if max_id_log >= 0:
+                cur.execute("DELETE FROM audit_log WHERE id_log > %s", (max_id_log,))
+                conn.commit()
             print(f"Tidak ada transaksi KRS baru (id_krs > {max_id_krs}). Database sudah bersih.")
             return
 
@@ -111,10 +118,11 @@ def restore_baseline() -> None:
                 "WHERE id_dosen_mk = %s",
                 (int(row["cnt"]), int(row["id_dosen_mk"])),
             )
+        cur.execute("DELETE FROM audit_log WHERE id_log > %s", (max_id_log,))
         conn.commit()
         print(
-            f"Restore selesai: menghapus {total_deleted} baris krs uji (id_krs > {max_id_krs}) "
-            f"dan mengembalikan sisa_kuota pada {len(affected)} kelas."
+            f"Restore selesai: menghapus {total_deleted} baris krs uji (id_krs > {max_id_krs}), "
+            f"mengembalikan sisa_kuota pada {len(affected)} kelas, dan membersihkan audit_log uji (id_log > {max_id_log})."
         )
     except Exception:
         conn.rollback()
@@ -225,35 +233,6 @@ def generate_csvs() -> None:
             w.writerow(["id_dosen_mk", "semester"])
             w.writerows(kelas_rows)
 
-        cur.execute(
-            """
-            SELECT d.id_dosen_mk, d.kode_mk, d.kuota, d.sisa_kuota
-            FROM dosen_mata_kuliah d
-            WHERE d.sisa_kuota BETWEEN 10 AND 20
-              AND d.id_dosen_mk NOT IN (
-                  SELECT DISTINCT k.id_dosen_mk
-                  FROM krs k
-                  WHERE k.nim BETWEEN 108072000001 AND 108072000150
-              )
-            ORDER BY ABS(d.sisa_kuota - 15), d.id_dosen_mk DESC
-            LIMIT 1
-            """
-        )
-        hotspot = cur.fetchone()
-        if not hotspot:
-            raise RuntimeError("Tidak ditemukan kelas hotspot dengan sisa_kuota 10..20.")
-
-        with open(DATA_DIR / "kelas_hotspot.csv", "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f, lineterminator="\n")
-            w.writerow(["id_dosen_mk", "semester", "kode_mk", "kuota_awal", "sisa_kuota_awal"])
-            w.writerow([
-                hotspot["id_dosen_mk"],
-                5,
-                hotspot["kode_mk"],
-                hotspot["kuota"],
-                hotspot["sisa_kuota"],
-            ])
-
         print("=== DATA CSV DINAMIS JMETER BERHASIL DIBUAT ===")
         print(f"  - users_login.csv       : {len(login_rows):>5} baris")
         print(f"  - users_admin.csv       : {len(admin_rows):>5} baris")
@@ -262,10 +241,6 @@ def generate_csvs() -> None:
         print(f"  - krs_queries.csv       : {len(krs_queries):>5} baris")
         print(f"  - laporan_queries.csv   : {len(laporan_rows):>5} baris")
         print(f"  - kelas_target.csv      : {len(kelas_rows):>5} baris")
-        print(
-            f"  - kelas_hotspot.csv     : id_dosen_mk={hotspot['id_dosen_mk']} "
-            f"({hotspot['kode_mk']}), kuota={hotspot['kuota']}, sisa_kuota={hotspot['sisa_kuota']}"
-        )
     finally:
         cur.close()
         conn.close()

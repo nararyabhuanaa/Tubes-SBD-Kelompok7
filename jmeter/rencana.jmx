@@ -52,7 +52,7 @@
       <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="S1 - Login Multi-Role">
         <stringProp name="ThreadGroup.num_threads">${__P(t1,5)}</stringProp>
         <stringProp name="ThreadGroup.ramp_time">${__P(rampup,20)}</stringProp>
-        <stringProp name="ThreadGroup.duration">${__P(duration,90)}</stringProp>
+        <stringProp name="ThreadGroup.duration">${__P(duration,120)}</stringProp>
         <stringProp name="ThreadGroup.delay">0</stringProp>
         <boolProp name="ThreadGroup.same_user_on_next_iteration">true</boolProp>
         <boolProp name="ThreadGroup.scheduler">true</boolProp>
@@ -122,7 +122,7 @@
       <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="S2 - Pencarian &amp; Filter KRS 1 Juta Baris">
         <stringProp name="ThreadGroup.num_threads">${__P(t2,12)}</stringProp>
         <stringProp name="ThreadGroup.ramp_time">${__P(rampup,20)}</stringProp>
-        <stringProp name="ThreadGroup.duration">${__P(duration,90)}</stringProp>
+        <stringProp name="ThreadGroup.duration">${__P(duration,120)}</stringProp>
         <stringProp name="ThreadGroup.delay">0</stringProp>
         <boolProp name="ThreadGroup.same_user_on_next_iteration">true</boolProp>
         <boolProp name="ThreadGroup.scheduler">true</boolProp>
@@ -264,7 +264,7 @@
       <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="S3 - Laporan Agregasi Top-10 MK">
         <stringProp name="ThreadGroup.num_threads">${__P(t3,5)}</stringProp>
         <stringProp name="ThreadGroup.ramp_time">${__P(rampup,20)}</stringProp>
-        <stringProp name="ThreadGroup.duration">${__P(duration,90)}</stringProp>
+        <stringProp name="ThreadGroup.duration">${__P(duration,120)}</stringProp>
         <stringProp name="ThreadGroup.delay">0</stringProp>
         <boolProp name="ThreadGroup.same_user_on_next_iteration">true</boolProp>
         <boolProp name="ThreadGroup.scheduler">true</boolProp>
@@ -385,7 +385,7 @@
       <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="S4 - Transaksi Atomik Ambil KRS">
         <stringProp name="ThreadGroup.num_threads">${__P(t4,8)}</stringProp>
         <stringProp name="ThreadGroup.ramp_time">${__P(rampup,20)}</stringProp>
-        <stringProp name="ThreadGroup.duration">${__P(duration,90)}</stringProp>
+        <stringProp name="ThreadGroup.duration">${__P(duration,120)}</stringProp>
         <stringProp name="ThreadGroup.delay">0</stringProp>
         <boolProp name="ThreadGroup.same_user_on_next_iteration">true</boolProp>
         <boolProp name="ThreadGroup.scheduler">true</boolProp>

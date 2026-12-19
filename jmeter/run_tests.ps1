@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("smoke", "load", "stress60", "stress120", "race", "stress120_after")]
+    [ValidateSet("load", "stress10", "stress25", "stress50", "stress100", "stress200", "stress_after")]
     [string]$Profile,
+
+    [string]$PropOverride = "",
 
     [string]$JMeterBin = "C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat"
 )
@@ -18,16 +20,11 @@ $ReportDir = Join-Path $ResultsDir "${Profile}_report"
 if (Test-Path $JtlPath) { Remove-Item -Force $JtlPath }
 if (Test-Path $ReportDir) { Remove-Item -Recurse -Force $ReportDir }
 
-$JmxFile = if ($Profile -eq "race") {
-    Join-Path $JmeterDir "race_condition.jmx"
-} else {
-    Join-Path $JmeterDir "rencana.jmx"
-}
-
-$PropName = if ($Profile -eq "stress120_after") { "stress120" } else { $Profile }
+$JmxFile = Join-Path $JmeterDir "rencana.jmx"
+$PropName = if ($PropOverride -ne "") { $PropOverride } elseif ($Profile -eq "stress_after") { "stress200" } else { $Profile }
 $PropFile = Join-Path (Join-Path $JmeterDir "profiles") "$PropName.properties"
 
-Write-Host "=== Menjalankan Apache JMeter Non-GUI [$Profile] ===" -ForegroundColor Cyan
+Write-Host "=== Menjalankan Apache JMeter Non-GUI [$Profile] (profil: $PropName) ===" -ForegroundColor Cyan
 Write-Host "$JMeterBin -n -t $JmxFile -q $PropFile -l $JtlPath -e -o $ReportDir" -ForegroundColor DarkGray
 
 & $JMeterBin -n -t $JmxFile -q $PropFile -l $JtlPath -e -o $ReportDir

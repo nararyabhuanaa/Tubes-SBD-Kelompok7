@@ -200,28 +200,33 @@ Pastikan `DB_HOST=127.0.0.1` di `.env` dan MySQL sudah menyala.
 
 ## Load & Stress Testing (Tahap 4)
 
-Pengujian beban menggunakan **Apache JMeter 5.6.3** (mode non-GUI) ke endpoint lokal `http://127.0.0.1:8000`.
+Pengujian beban menggunakan **Apache JMeter 5.6.3** (mode non-GUI) ke endpoint lokal `http://127.0.0.1:8000` dengan durasi **2 menit (120 detik) per tahap**.
 
 ### Komponen
 
-- `jmeter/rencana.jmx` — 4 skenario (`POST /api/login`, `GET /api/krs`, `GET /api/laporan/top-mk`, `GET /api/kelas` → `POST /api/krs/ambil`) dengan `CSV Data Set Config`, `JSON Extractor`, dan `Response Assertion`.
-- `jmeter/race_condition.jmx` — Uji *race condition* 100 mahasiswa serentak (`Synchronizing Timer`) ke 1 kelas hotspot.
-- `jmeter/profiles/` — Profil beban `smoke`, `load` (30 VU), `stress60` (60 VU), `stress120` (120 VU), dan `race`.
-- `jmeter/prepare_test_data.py` — Generator CSV dinamis, aktivasi `slow_query_log`, snapshot & restore baseline.
-- `jmeter/verify_consistency.sql` & `database/optimasi_tahap4.sql` — Verifikasi konsistensi kuota, `mysql.slow_log`, dan optimasi index `idx_krs_sem_mk`.
+- `jmeter/rencana.jmx` — 4 skenario (`POST /api/login` 10%, `GET /api/krs` 50%, `GET /api/laporan/top-mk` 20%, `GET /api/kelas` → `POST /api/krs/ambil` 20%) dengan `CSV Data Set Config`, `JSON Extractor`, `Uniform Random Timer`, dan `Response Assertion`.
+- `jmeter/profiles/` — 6 profil beban 2 menit: `load` (25 VU normal) dan stress bertahap `stress10`, `stress25`, `stress50`, `stress100`, `stress200`.
+- `jmeter/prepare_test_data.py` — Generator 7 CSV dinamis, aktivasi `slow_query_log` (`long_query_time = 0.5`), snapshot & restore baseline (`krs = 1.000.000`, `audit_log = 2`).
+- `jmeter/run_tests.ps1` — Skrip helper menjalankan tiap profil non-GUI dan menghasilkan HTML Report Dashboard di `jmeter/results/*_report/`.
+- `jmeter/verify_consistency.sql` & `database/optimasi_tahap4.sql` — Verifikasi konsistensi kuota (`sisa_kuota < 0` = 0, rekonsiliasi HTTP 201 vs `COUNT(krs)`), analisis `mysql.slow_log`, dan optimasi *covering index* `idx_krs_sem_mk`.
 
 ### Cara Menjalankan
 
 ```powershell
-# 1. Siapkan slow_query_log, snapshot baseline, dan data CSV
+# 1. Siapkan slow_query_log, snapshot baseline, dan 7 file CSV dinamis
 .\.venv\Scripts\python.exe jmeter\prepare_test_data.py --enable-slow-log --snapshot --generate
 
-# 2. Jalankan pengujian non-GUI & generate HTML Dashboard Report
-C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t jmeter\rencana.jmx -q jmeter\profiles\load.properties -l jmeter\results\load.jtl -e -o jmeter\results\load_report
-C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t jmeter\rencana.jmx -q jmeter\profiles\stress120.properties -l jmeter\results\stress120.jtl -e -o jmeter\results\stress120_report
-C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t jmeter\race_condition.jmx -q jmeter\profiles\race.properties -l jmeter\results\race.jtl -e -o jmeter\results\race_report
+# 2. Jalankan pengujian non-GUI (2 menit/tahap) & generate HTML Dashboard Report
+cd jmeter
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t rencana.jmx -q profiles\load.properties -l results\load.jtl -e -o results\load_report -f
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t rencana.jmx -q profiles\stress200.properties -l results\stress200.jtl -e -o results\stress200_report -f
+
+# (Atau lewat helper PowerShell:)
+.\run_tests.ps1 -Profile load
+.\run_tests.ps1 -Profile stress200
 
 # 3. Verifikasi konsistensi kuota & slow query log
+cd ..
 Get-Content jmeter\verify_consistency.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot --table
 
 # 4. Terapkan covering index & bersihkan transaksi uji setelah selesai
@@ -229,15 +234,17 @@ Get-Content database\optimasi_tahap4.sql -Raw | docker exec -i tubes_sbd_mysql m
 .\.venv\Scripts\python.exe jmeter\prepare_test_data.py --restore
 ```
 
-### Ringkasan Hasil
+### Ringkasan Hasil (Durasi 2 Menit/Tahap, Kriteria Lulus: `p95 < 2.000 ms` & `Error < 1%`)
 
-| Profil | Samples | Throughput | Avg | P95 | Error % | Konsistensi |
-| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| Load Test (30 VU, Before) | 5.855 | 64,45 req/s | 139,85 ms | 283,20 ms | 0,00% | `sisa_kuota < 0` = 0 |
-| Stress Test (60 VU, Before) | 6.336 | 69,42 req/s | 542,31 ms | 1.277,45 ms | 0,00% | `sisa_kuota < 0` = 0 |
-| Stress Test (120 VU, Before) | 6.421 | 69,28 req/s | 1.318,85 ms | 2.211,90 ms | 0,00% | `sisa_kuota < 0` = 0, `selisih` = 0 |
-| Race Condition (100 VU, kuota 15) | 200 | 19,35 req/s | 452,28 ms | 870,90 ms | 0,00% | `15` HTTP `201`, `85` HTTP `409`, `sisa_kuota` = 0 |
-| **Stress Test (120 VU, After)** | **16.548** | **184,50 req/s** | **445,75 ms** | **897,00 ms** | **0,00%** | `sisa_kuota < 0` = 0, `selisih` = 0 |
+| Tahap | VU | Sampel | Throughput | Med | p95 Total | p95 S3 (`top-mk`) | p99 Total | Error % | Status / Konsistensi |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| Load Test | 25 | 5.222 | 43,59 req/s | 12,0 ms | 640,8 ms | 1.159,0 ms | 1.009,8 ms | 0,00% | Lulus |
+| Stress 10 | 10 | 3.246 | 27,16 req/s | 11,0 ms | 431,5 ms | 861,0 ms | 786,1 ms | 0,00% | Lulus |
+| Stress 25 | 25 | 7.791 | 65,06 req/s | 12,0 ms | 425,4 ms | 975,3 ms | 926,0 ms | 0,00% | Lulus |
+| Stress 50 | 50 | 18.389 | 151,39 req/s | 17,0 ms | 148,0 ms | 1.740,2 ms | 1.517,3 ms | 0,00% | Lulus |
+| Stress 100 | 100 | 36.860 | 304,15 req/s | 51,0 ms | 180,0 ms | **6.300,6 ms** | 2.646,9 ms | 0,00% | Tidak (`p95 S3 > 2.000 ms`) |
+| Stress 200 (Jenuh) | 200 | 32.688 | **253,56 req/s** | 270,0 ms | 1.543,0 ms | **24.741,5 ms** | 6.878,5 ms | **0,25%** | Titik jenuh (81× 503 + 2 timeout); `sisa_kuota < 0` = 0; `3.811` KRS = `3.811` HTTP 201 (`selisih = 0`) |
+| **Stress 200 + `idx_krs_sem_mk`** | **200** | **42.271** | **352,92 req/s** | **300,0 ms** | **1.099,0 ms** | **1.048,2 ms** | **1.595,0 ms** | **0,00%** | **Lulus semua endpoint** (`+39,2%` TPS, `-95,8%` p95 S3, `0` error) |
 
 ---
 

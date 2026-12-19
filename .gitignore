@@ -16,11 +16,14 @@ full_backup_*.sql
 dump_*.sql
 binlog.*
 
-# Apache JMeter outputs
+# Apache JMeter outputs (simpan 3 laporan HTML utama resmi, abaikan log mentah .jtl)
 *.jtl
 jmeter-report/
 report-output/
-jmeter/results/
+jmeter/results/*
+!jmeter/results/load_report/
+!jmeter/results/stress200_report/
+!jmeter/results/stress_after_report/
 
 # Dependencies & virtual environments
 node_modules/
