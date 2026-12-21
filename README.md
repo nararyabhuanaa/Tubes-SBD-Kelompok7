@@ -92,7 +92,7 @@ python -m venv .venv
 pip install -r database/seed/requirements.txt
 ```
 
-*(Pada Linux/macOS, aktifkan venv dengan `source .venv/bin/activate`.)*
+*(Jika PowerShell menolak `Activate.ps1` karena Execution Policy, jalankan `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` terlebih dahulu, atau panggil langsung `.\.venv\Scripts\pip.exe` dan `.\.venv\Scripts\python.exe`. Pada Linux/macOS, aktifkan venv dengan `source .venv/bin/activate`.)*
 
 ### 4. Menjalankan Generator Data (1.000.000 Baris `krs`)
 
@@ -208,13 +208,15 @@ Pengujian beban menggunakan **Apache JMeter 5.6.3** (mode non-GUI) ke endpoint l
 - `jmeter/profiles/` — 6 profil beban 2 menit: `load` (25 VU normal) dan stress bertahap `stress10`, `stress25`, `stress50`, `stress100`, `stress200`.
 - `jmeter/prepare_test_data.py` — Generator 7 CSV dinamis, aktivasi `slow_query_log` (`long_query_time = 0.5`), snapshot & restore baseline (`krs = 1.000.000`, `audit_log = 2`).
 - `jmeter/run_tests.ps1` — Skrip helper menjalankan tiap profil non-GUI dan menghasilkan HTML Report Dashboard di `jmeter/results/*_report/`.
+- `jmeter/results/{load_report,stress200_report,stress_after_report}/` — 3 laporan HTML Dashboard utama (beban normal 25 VU, titik jenuh 200 VU, dan uji ulang 200 VU sesudah optimasi indeks) yang tersimpan langsung di repositori; file log mentah `*.jtl` diabaikan oleh `.gitignore`.
 - `jmeter/verify_consistency.sql` & `database/optimasi_tahap4.sql` — Verifikasi konsistensi kuota (`sisa_kuota < 0` = 0, rekonsiliasi HTTP 201 vs `COUNT(krs)`), analisis `mysql.slow_log`, dan optimasi *covering index* `idx_krs_sem_mk`.
 
 ### Cara Menjalankan
 
 ```powershell
-# 1. Siapkan slow_query_log, snapshot baseline, dan 7 file CSV dinamis
+# 1. Siapkan slow_query_log (0,5 dtk), snapshot baseline, 7 CSV dinamis, lalu restart backend agar berlaku di pool
 .\.venv\Scripts\python.exe jmeter\prepare_test_data.py --enable-slow-log --snapshot --generate
+docker compose restart backend
 
 # 2. Jalankan pengujian non-GUI (2 menit/tahap) & generate HTML Dashboard Report
 cd jmeter
