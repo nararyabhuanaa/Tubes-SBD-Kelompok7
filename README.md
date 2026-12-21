@@ -1,6 +1,6 @@
 # Sistem Informasi Akademik (`IF_05_03`) — Tugas Besar Sistem Basis Data
 
-Repositori ini berisi implementasi aplikasi web sederhana beserta pengujian performa, pemulihan bencana, dan keamanan basis data pada **MySQL 8.x (InnoDB)** dengan skala data besar (**minimal 1.000.000 baris**), sebagai pengembangan dari studi kasus _Indexing Project_ (Group Assignment #1).
+Repositori ini berisi implementasi aplikasi web **Sistem Informasi Akademik & KRS (`IF_05_03`)** beserta pembangkitan data berskala besar (**1.000.000 baris `krs`**), pengujian performa (Apache JMeter), pemulihan bencana (Backup & PITR), dan pengamanan basis data pada **MySQL 8.0.30 (`InnoDB`)**, sebagai pengembangan dari studi kasus _Indexing Project_ (Group Assignment #1).
 
 - **Mata Kuliah:** Sistem Basis Data
 - **Kelas / Kelompok:** IF 05-03 / Kelompok 7
@@ -9,192 +9,209 @@ Repositori ini berisi implementasi aplikasi web sederhana beserta pengujian perf
 
 ---
 
+## Daftar Isi
+
+- [Anggota Kelompok](#anggota-kelompok)
+- [Gambaran Umum & Teknologi](#gambaran-umum--teknologi)
+- [Struktur Repositori](#struktur-repositori)
+- [Quick Start (Instalasi dari Awal)](#quick-start-instalasi-dari-awal)
+- [Desain Database & ERD (Tahap 1)](#desain-database--erd-tahap-1)
+- [Pembangkitan Data 1 Juta Baris (Tahap 2)](#pembangkitan-data-1-juta-baris-tahap-2)
+- [Aplikasi Web (Tahap 3)](#aplikasi-web-tahap-3)
+- [Load & Stress Testing (Tahap 4)](#load--stress-testing-tahap-4)
+- [Backup & Recovery (Tahap 5)](#backup--recovery-tahap-5)
+- [Keamanan Basis Data & Aplikasi (Tahap 6)](#keamanan-basis-data--aplikasi-tahap-6)
+
+---
+
 ## Anggota Kelompok
 
-| No  | Nama Lengkap                     | NIM            | Pembagian Tugas                                                                                                         |
-| :-: | :------------------------------- | :------------- | :---------------------------------------------------------------------------------------------------------------------- |
-|  1  | I Gusti Ngurah Gede Nararya B. K | `108072500014` | Tahap 1 (ERD, schema), Tahap 2 (generator data), Docker Compose, Tahap 4 (JMeter), Tahap 7 (laporan PDF)               |
-|  2  | Achmad Farel Ramadhani           | `108072500071` | Tahap 3 (aplikasi web, diagram arsitektur), Tahap 6 kode aplikasi (bcrypt, .env, SQL Injection), Tahap 7 (video demo)   |
-|  3  | Lalu Subaki Ahyar                | `108072500090` | Tahap 5 (backup, PITR), Tahap 6 database (CIA, RBAC, AES, audit_log), Tahap 7 (slide presentasi)                        |
+| No | Nama Lengkap | NIM | Pembagian Tugas |
+| :-: | :--- | :--- | :--- |
+| 1 | I Gusti Ngurah Gede Nararya B. K | `108072500014` | Tahap 1 (ERD, `schema.sql`), Tahap 2 (generator data), Docker Compose, Tahap 4 (JMeter), Tahap 7 (laporan PDF) |
+| 2 | Achmad Farel Ramadhani | `108072500071` | Tahap 3 (aplikasi web, diagram arsitektur), Tahap 6 kode aplikasi (`bcrypt`, `.env`, SQL Injection), Tahap 7 (video demo) |
+| 3 | Lalu Subaki Ahyar | `108072500090` | Tahap 5 (backup, PITR), Tahap 6 database (CIA, RBAC, AES, `audit_log`), Tahap 7 (slide presentasi) |
 
 ---
 
-## Gambaran Umum & Arsitektur Sistem
+## Gambaran Umum & Teknologi
 
-Aplikasi ini mengelola data akademik dasar meliputi data mahasiswa (`mhs`), mata kuliah (`mata_kuliah`), Kartu Rencana Studi (`krs` sebagai tabel transaksi utama berkapasitas $\ge 1.000.000$ baris), serta tabel transaksi dan pendukung keamanan lainnya.
+Aplikasi ini mengelola data akademik inti meliputi mahasiswa (`mhs`), mata kuliah (`mata_kuliah`), dosen (`dosen`), kelas pengajaran (`dosen_mata_kuliah`), Kartu Rencana Studi (`krs` berkapasitas **1.000.000 baris**), pengguna multi-role (`users`), dan log audit keamanan (`audit_log`).
 
-### Teknologi yang Digunakan
-
-- **DBMS:** MySQL 8.x (Engine: `InnoDB`, Binary Logging aktif)
-- **Backend:** Python + FastAPI (Uvicorn, mysql-connector-python dengan connection pool)
-- **Frontend:** HTML + CSS + JavaScript (tanpa framework)
-- **Data Generator:** Python + Faker (`id_ID`) + `LOAD DATA LOCAL INFILE`
-- **Load & Stress Testing:** Apache JMeter
-- **Containerization:** Docker & Docker Compose
-
----
-
-## Desain Database & Entity Relationship Diagram (Tahap 1)
-
-Skema database `IF_05_03` didefinisikan pada `database/schema.sql` dan `docs/erd.dbml`, terdiri dari **7 tabel InnoDB** (`mhs`, `mata_kuliah`, `dosen`, `dosen_mata_kuliah`, `krs`, `users`, `audit_log`) lengkap dengan *Primary Key*, *Foreign Key*, *Check Constraint*, *Unique Constraint*, dan indeks strategis.
-
-![ERD](docs/erd.png)
+| Lapisan | Teknologi |
+| :--- | :--- |
+| **DBMS** | MySQL `8.0.30` (`ENGINE=InnoDB`, `utf8mb4`, `log_bin = ON`, `binlog_format = ROW`) |
+| **Backend** | Python + FastAPI (Uvicorn `4 workers`, `mysql-connector-python` pool `DB_POOL_SIZE = 25`) |
+| **Frontend** | HTML + CSS + JavaScript (tanpa framework) |
+| **Data Generator** | Python + Faker (`id_ID`) + `bcrypt` + `LOAD DATA LOCAL INFILE` |
+| **Load & Stress Testing** | Apache JMeter `5.6.3` (mode non-GUI + HTML Report Dashboard) |
+| **Containerization** | Docker & Docker Compose |
 
 ---
 
-## Panduan Setup & Menjalankan Data Generator (Tahap 2)
+## Struktur Repositori
 
-### 1. Konfigurasi File `.env`
+```text
+Tubes-SBD-Kelompok7/
+├── .env.example                    # Template konfigurasi environment (salin ke .env)
+├── .gitignore                      # Mengabaikan .env, .venv, *.jtl, backup dump, CSV 1 juta baris
+├── docker-compose.yml              # Layanan tubes_sbd_mysql (3306) & tubes_sbd_backend (8000)
+├── backend/
+│   ├── Dockerfile                  # Build image FastAPI + frontend
+│   ├── requirements.txt            # Dependensi Python backend
+│   ├── buat_user.py                # Utilitas pembuatan akun
+│   └── app/main.py                 # REST API FastAPI (15 endpoint, JWT, pool, transaksi atomik)
+├── frontend/
+│   └── index.html                  # Antarmuka web multi-role (Admin, Dosen, Mahasiswa)
+├── database/
+│   ├── schema.sql                  # DDL 7 tabel InnoDB + constraint & indeks (Tahap 1)
+│   ├── optimasi_tahap4.sql         # Covering index idx_krs_sem_mk pada krs (Tahap 4)
+│   ├── keamanan_tahap6.sql         # RBAC 3 role, siakad_app, VIEW, & audit trigger (Tahap 6)
+│   └── seed/
+│       ├── generate_data.py        # Generator 1.000.000 baris krs + LOAD DATA LOCAL INFILE (Tahap 2)
+│       ├── requirements.txt        # Dependensi Python generator data
+│       └── verify_tahap2.sql       # Verifikasi baris, ukuran, distribusi, & orphan = 0
+├── docs/
+│   ├── erd.dbml                    # Sumber ERD Crow's Foot (DBML)
+│   ├── erd.png                     # Diagram ERD (Tahap 1)
+│   └── arsitektur.png              # Diagram arsitektur aplikasi (Tahap 3)
+├── jmeter/
+│   ├── rencana.jmx                 # Test Plan 4 skenario (S1–S4) dengan CSV, JWT, Assertion
+│   ├── prepare_test_data.py        # Aktivasi slow_query_log, snapshot/restore, & generator 7 CSV
+│   ├── run_tests.ps1               # Helper eksekusi profil JMeter non-GUI
+│   ├── verify_consistency.sql      # Verifikasi sisa_kuota >= 0, duplikat = 0, & selisih = 0
+│   ├── data/*.csv                  # 7 file CSV data uji dinamis
+│   ├── profiles/*.properties       # 6 profil beban 2 menit (load, stress10..stress200)
+│   └── results/                    # 3 HTML Dashboard utama (load, stress200, stress_after)
+└── backup/
+    ├── backup_auto.sh              # Skrip backup harian mysqldump + gzip + rotasi 7 hari (Tahap 5)
+    └── hasil_backup/
+        └── backup_history.log      # Log riwayat eksekusi backup otomatis
+```
 
-Salin file contoh `.env.example` menjadi `.env` di root repositori:
+---
 
+## Quick Start (Instalasi dari Awal)
+
+Ikuti 6 langkah berurutan ini setelah melakukan `git clone` untuk menjalankan seluruh sistem dari kondisi kosong hingga siap digunakan:
+
+### 1. Clone Repositori & Siapkan `.env`
 ```powershell
+git clone https://github.com/nararyabhuanaa/Tubes-SBD-Kelompok7.git
+cd Tubes-SBD-Kelompok7
 Copy-Item .env.example .env
 ```
+Sesuaikan nilai di `.env`:
+- `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` — kredensial administrasi/seeding MySQL (default: `127.0.0.1:3306`, `IF_05_03`, `root`, password kosong). Jika MySQL Laragon berjalan di port `3306`, ubah `DB_PORT=3307`.
+- `APP_DB_USER`, `APP_DB_PASSWORD` — kredensial akun khusus aplikasi berhak minimal (`siakad_app` / `SiakadApp!2026`, dibentuk oleh `database/keamanan_tahap6.sql`).
+- `AES_SECRET_KEY` — kunci rahasia (minimal 32 karakter) untuk enkripsi `mhs.no_hp` (`AES_ENCRYPT` / `AES_DECRYPT`).
+- `JWT_SECRET` — kunci rahasia penandatanganan token JWT.
 
-Lalu sesuaikan nilainya di `.env`:
+> **Catatan:** File `.env` dan folder `database/seed/generated/` (~64 MB CSV) sudah diabaikan oleh `.gitignore`.
 
-- `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` — kredensial koneksi MySQL untuk administrasi/seeding (default: `127.0.0.1:3306`, database `IF_05_03`). Jika MySQL Laragon lokal sedang berjalan di port `3306`, ubah `DB_PORT=3307` agar tidak bentrok dengan container Docker.
-- `APP_DB_USER`, `APP_DB_PASSWORD` — kredensial akun MySQL khusus aplikasi berhak minimal (`siakad_app` / `SiakadApp!2026`, dibentuk oleh `database/keamanan_tahap6.sql`).
-- `AES_SECRET_KEY` — kunci rahasia (minimal 32 karakter) untuk enkripsi `mhs.no_hp` (`AES_ENCRYPT`). **Wajib identik** dengan kunci yang dipakai backend untuk `AES_DECRYPT`.
-- `JWT_SECRET` — kunci rahasia autentikasi aplikasi web (Tahap 3).
-
-> **Catatan:** File `.env` dan folder `database/seed/generated/` (berisi CSV hasil generator ~64 MB) sudah dimasukkan ke `.gitignore` dan tidak ikut di-commit ke Git.
-
-### 2. Menjalankan MySQL via Docker Compose
-
-Untuk memulai container MySQL 8.0.30 (`IF_05_03` otomatis diinisialisasi dari `database/schema.sql`, lengkap dengan `--local-infile=1` dan binary logging):
-
+### 2. Nyalakan MySQL 8.0.30 via Docker Compose
+Container `tubes_sbd_mysql` akan otomatis mengeksekusi `database/schema.sql`, mengaktifkan `--local-infile=1`, dan menyalakan binary logging (`ROW`):
 ```powershell
 docker compose up -d mysql
-```
-
-Untuk mengulang dari kondisi bersih (menghapus volume database Docker dan membuat ulang skema dari awal):
-
-```powershell
-docker compose down -v
-docker compose up -d mysql
-```
-
-Pastikan status container sudah `healthy` sebelum menjalankan generator:
-
-```powershell
 docker ps --filter "name=tubes_sbd_mysql"
 ```
+*(Tunggu hingga status container berubah menjadi **`(healthy)`**. Untuk mengulang dari kondisi database kosong total, jalankan `docker compose down -v` lalu `docker compose up -d mysql`.)*
 
-### 3. Instalasi Dependensi Python
-
-Disarankan menggunakan virtual environment (`.venv`) di root repositori:
-
+### 3. Buat Virtual Environment & Jalankan Generator 1 Juta Baris
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r database/seed/requirements.txt
-```
-
-*(Jika PowerShell menolak `Activate.ps1` karena Execution Policy, jalankan `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` terlebih dahulu, atau panggil langsung `.\.venv\Scripts\pip.exe` dan `.\.venv\Scripts\python.exe`. Pada Linux/macOS, aktifkan venv dengan `source .venv/bin/activate`.)*
-
-### 4. Menjalankan Generator Data (1.000.000 Baris `krs`)
-
-Jalankan perintah berikut dari root repositori:
-
-```powershell
 python database/seed/generate_data.py
 ```
+*(Jika PowerShell menolak `Activate.ps1` karena Execution Policy, jalankan `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` terlebih dahulu, atau panggil langsung `.\.venv\Scripts\pip.exe` dan `.\.venv\Scripts\python.exe`. Pada Linux/macOS, aktifkan venv dengan `source .venv/bin/activate`.)*
 
-Skrip akan melakukan 2 tahap secara otomatis:
-1. Menghasilkan 6 file CSV di `database/seed/generated/` (`mhs`: 50.000, `mata_kuliah`: 3.000, `dosen`: 3.000, `dosen_mata_kuliah`: 20.000, `krs`: 1.000.000, `users`: 603).
-2. Memuat seluruh CSV ke MySQL menggunakan `LOAD DATA LOCAL INFILE` berdasarkan konfigurasi di `.env` (berjalan lancar baik ke MySQL Docker maupun Laragon lokal).
-
-**Opsi CLI yang tersedia:**
-- `python database/seed/generate_data.py --generate-only` — hanya membuat file CSV tanpa memuat ke MySQL.
-- `python database/seed/generate_data.py --load-only` — memuat CSV yang sudah ada ke MySQL.
-- `python database/seed/generate_data.py --reset` — mengosongkan (`TRUNCATE`) seluruh tabel seed terlebih dahulu lalu mengisi ulang dari awal. Secara default, skrip **menolak dijalankan dua kali** jika tabel sudah berisi data untuk mencegah data dobel.
-
-### 5. Verifikasi Hasil Data
-
-Jalankan query verifikasi jumlah baris, ukuran tabel, distribusi tidak seragam, dan integritas foreign key (`orphan = 0`):
-
+### 4. Terapkan Skrip Keamanan (Membuat Akun Aplikasi `siakad_app`)
 ```powershell
-Get-Content database/seed/verify_tahap2.sql | docker exec -i tubes_sbd_mysql mysql -uroot
+Get-Content database/keamanan_tahap6.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot
 ```
 
-*(Tambahkan `-p<DB_PASSWORD>` bila `DB_PASSWORD` di `.env` tidak kosong.)*
+### 5. Jalankan Aplikasi Web (Backend FastAPI + Frontend)
+```powershell
+docker compose up -d --build
+```
+Buka **`http://localhost:8000`** (aplikasi web) atau **`http://localhost:8000/docs`** (dokumentasi Swagger API).
 
----
-
-## Daftar Akun Uji Coba (`users`)
-
-Generator otomatis membuat **603 akun** dengan password ter-hash menggunakan **bcrypt (`rounds=10`, format `$2b$10$...`)**:
+### 6. Daftar Akun Uji Coba (`users`)
+Generator otomatis membuat **603 akun** dengan kata sandi ter-hash menggunakan **`bcrypt` (`rounds=10`, format `$2b$10$...`)**:
 
 | Role | Username | Jumlah | Password Default | Relasi (`nim` / `nidn`) |
-| :--- | :--- | :---: | :--- | :--- |
+| :--- | :--- | :-: | :--- | :--- |
 | `admin` | `admin`, `admin1`, `admin2` | 3 | `AdminIF0503!2026` | `NULL` |
 | `dosen` | `dosen001` s.d. `dosen100` | 100 | `DosenIF0503!2026` | `nidn` `0401000001` s.d. `0401000100` |
 | `mahasiswa` | `mhs001` s.d. `mhs500` | 500 | `MhsIF0503!2026` | `nim` `108072000001` s.d. `108072000500` |
 
 ---
 
+## Desain Database & ERD (Tahap 1)
+
+Skema database `IF_05_03` didefinisikan pada `database/schema.sql` dan `docs/erd.dbml`, terdiri dari **7 tabel `InnoDB`** (`mhs`, `mata_kuliah`, `dosen`, `dosen_mata_kuliah`, `krs`, `users`, `audit_log`) lengkap dengan *Primary Key*, *Foreign Key* (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`), *Check Constraint*, *Unique Constraint*, dan indeks strategis.
+
+![ERD](docs/erd.png)
+
+---
+
+## Pembangkitan Data 1 Juta Baris (Tahap 2)
+
+Skrip `database/seed/generate_data.py` bekerja dalam 2 tahap otomatis:
+1. Menghasilkan 6 file CSV berdistribusi tidak seragam (*weighted* & *power-law*) di `database/seed/generated/`: `mhs` (**50.000**), `mata_kuliah` (**3.000**), `dosen` (**3.000**), `dosen_mata_kuliah` (**20.000**), `krs` (**1.000.000**), dan `users` (**603**).
+2. Memuat seluruh CSV ke MySQL melalui **`LOAD DATA LOCAL INFILE`** (sekaligus mengenkripsi `mhs.no_hp` dengan `AES_ENCRYPT` dan mengonversi nilai kosong `krs.nilai` menjadi `NULL`).
+
+### Opsi CLI `generate_data.py`
+- `python database/seed/generate_data.py --generate-only` — hanya membuat 6 file CSV tanpa memuat ke MySQL.
+- `python database/seed/generate_data.py --load-only` — memuat CSV yang sudah ada ke MySQL.
+- `python database/seed/generate_data.py --reset` — mengosongkan (`TRUNCATE`) tabel seed lalu mengisi ulang dari awal (secara default skrip menolak jalan jika tabel sudah terisi untuk mencegah data dobel).
+
+### Verifikasi Hasil Data
+Jalankan query verifikasi jumlah baris, ukuran tabel, distribusi tidak seragam, dan integritas *foreign key* (`orphan = 0`):
+```powershell
+Get-Content database/seed/verify_tahap2.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot --table
+```
+*(Tambahkan `-p<DB_PASSWORD>` jika `DB_PASSWORD` di `.env` tidak kosong.)*
+
+---
+
 ## Aplikasi Web (Tahap 3)
 
-Aplikasi SIAKAD & KRS: **Python FastAPI** (backend), **HTML + JavaScript** (frontend), **MySQL 8** (database).
+Aplikasi SIAKAD & KRS dibangun menggunakan **Python FastAPI** (backend), **HTML + JavaScript** (frontend), dan **MySQL 8.0.30** (database).
 
 ![Arsitektur](docs/arsitektur.png)
 
-### Cara menjalankan (Docker Compose)
+> **Catatan keamanan & demo SQL Injection:** Koneksi backend ke MySQL memakai akun khusus berhak minimal (`siakad_app` dari `.env`, bukan `root`), seluruh query produksi memakai *prepared statement*, dan endpoint demo `/api/demo/rentan` hanya aktif bila `ENABLE_SQLI_DEMO=true` di `.env` lalu di-rebuild (`docker compose up -d --build`). Matikan kembali setelah demo.
 
-1. Siapkan `.env` (salin dari `.env.example`, isi `DB_PASSWORD`, `AES_SECRET_KEY`, `JWT_SECRET`, serta `APP_DB_USER=siakad_app` dan `APP_DB_PASSWORD=SiakadApp!2026`).
-2. Nyalakan MySQL terlebih dahulu:
-   ```powershell
-   docker compose up -d mysql
-   ```
-3. Isi data (sekali saja, lihat bagian generator di atas):
-   ```powershell
-   python database/seed/generate_data.py
-   ```
-4. Terapkan konfigurasi keamanan Tahap 6 agar akun aplikasi `siakad_app` (dan RBAC/VIEW/trigger) terbentuk:
-   ```powershell
-   Get-Content database/keamanan_tahap6.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot
-   ```
-5. Jalankan seluruh layanan termasuk aplikasi web:
-   ```powershell
-   docker compose up -d --build
-   ```
-6. Buka http://localhost:8000 (aplikasi) atau http://localhost:8000/docs (dokumentasi API).
-7. Login memakai akun pada bagian **Daftar Akun Uji Coba** (misalnya `admin` / `AdminIF0503!2026`).
-8. Untuk demo SQL Injection, tambahkan `ENABLE_SQLI_DEMO=true` di `.env`, lalu jalankan ulang `docker compose up -d --build`. Matikan lagi setelah demo, karena endpoint tersebut sengaja rentan dan hanya untuk lokal.
-
-> **Catatan keamanan (Tahap 6):** Koneksi backend ke MySQL menggunakan akun khusus aplikasi (`siakad_app`) dengan hak akses minimal (*least privilege*) yang diatur melalui variabel di `.env`, bukan akun superuser `root`. Password pengguna disimpan dalam bentuk hash `bcrypt`, nomor HP mahasiswa (`mhs.no_hp`) dienkripsi menggunakan `AES_ENCRYPT`, seluruh query utama memakai *prepared statement* untuk mencegah SQL Injection, dan perubahan data dicatat ke `audit_log`.
-
-### Cara menjalankan tanpa Docker untuk backend
-
-```
+### Menjalankan Backend Tanpa Docker (Opsional)
+```powershell
 pip install -r backend/requirements.txt
 cd backend
 uvicorn app.main:app --reload
 ```
-Pastikan `DB_HOST=127.0.0.1` di `.env` dan MySQL sudah menyala.
+*(Pastikan `DB_HOST=127.0.0.1` di `.env` dan layanan MySQL sudah berjalan.)*
 
-### Fitur per role
+### Fitur per Role
 
 | Role | Fitur |
-|---|---|
-| Admin | CRUD mahasiswa dan mata kuliah, lihat KRS, laporan, demo SQL Injection |
-| Dosen | Lihat kelas, KRS kelas yang diampu, laporan |
-| Mahasiswa | Ambil KRS (transaksi), lihat KRS sendiri |
+| :--- | :--- |
+| **Admin** | CRUD mahasiswa dan mata kuliah, lihat & filter KRS (paginasi), laporan Top-10 MK, demo SQL Injection |
+| **Dosen** | Lihat daftar kelas, KRS kelas yang diampu, laporan Top-10 MK |
+| **Mahasiswa** | Ambil KRS (transaksi atomik multi-tabel), lihat riwayat KRS sendiri |
 
-### Endpoint utama
+### Endpoint Utama
 
 | Endpoint | Fungsi |
-|---|---|
-| `POST /api/login` | Login, mengembalikan token JWT |
-| `GET/POST/PUT/DELETE /api/mhs` | CRUD mahasiswa (admin) |
+| :--- | :--- |
+| `POST /api/login` | Login multi-role, mengembalikan token JWT |
+| `GET/POST/PUT/DELETE /api/mhs` | CRUD mahasiswa (admin; `no_hp` dienkripsi AES) |
 | `GET/POST/PUT/DELETE /api/mata-kuliah` | CRUD mata kuliah |
-| `GET /api/kelas` | Daftar kelas dan sisa kuota |
-| `GET /api/krs` | Cari/filter KRS dengan paginasi (tabel 1 juta baris) |
-| `POST /api/krs/ambil` | Transaksi: kurangi kuota dan tambah KRS |
-| `GET /api/laporan/top-mk` | Laporan 10 mata kuliah terbanyak diambil |
-| `GET /api/demo/rentan` dan `/api/demo/aman` | Demo SQL Injection (aktif jika `ENABLE_SQLI_DEMO=true`, hanya lokal) |
+| `GET /api/kelas` | Daftar kelas dan sisa kuota (`dosen_mata_kuliah`) |
+| `GET /api/krs` | Pencarian & filter KRS dengan paginasi `LIMIT/OFFSET` (tabel 1 juta baris) |
+| `POST /api/krs/ambil` | Transaksi atomik (`SELECT ... FOR UPDATE`, kurangi `sisa_kuota`, tambah `krs`) |
+| `GET /api/laporan/top-mk` | Laporan agregasi 10 mata kuliah terbanyak diambil per semester |
+| `GET /api/demo/rentan` & `/api/demo/aman` | Demo SQL Injection sebelum vs sesudah *prepared statement* (aktif hanya jika `ENABLE_SQLI_DEMO=true`) |
 
 ---
 
@@ -211,35 +228,98 @@ Pengujian beban menggunakan **Apache JMeter 5.6.3** (mode non-GUI) ke endpoint l
 - `jmeter/results/{load_report,stress200_report,stress_after_report}/` — 3 laporan HTML Dashboard utama (beban normal 25 VU, titik jenuh 200 VU, dan uji ulang 200 VU sesudah optimasi indeks) yang tersimpan langsung di repositori; file log mentah `*.jtl` diabaikan oleh `.gitignore`.
 - `jmeter/verify_consistency.sql` & `database/optimasi_tahap4.sql` — Verifikasi konsistensi kuota (`sisa_kuota < 0` = 0, rekonsiliasi HTTP 201 vs `COUNT(krs)`), analisis `mysql.slow_log`, dan optimasi *covering index* `idx_krs_sem_mk`.
 
-### Cara Menjalankan
+### Cara Menjalankan (Mode Non-GUI)
 
+> **Catatan durasi:** Perintah di bawah menggunakan durasi resmi **2 menit (120 detik)** per tahap sesuai `jmeter/profiles/*.properties`. Untuk demo/latihan singkat, tambahkan `-Jduration=20 -Jrampup=5` pada perintah `jmeter.bat`.
+
+#### 1. Siapkan Slow Query Log, Snapshot Baseline, & 7 CSV Dinamis
 ```powershell
-# 1. Siapkan slow_query_log (0,5 dtk), snapshot baseline, 7 CSV dinamis, lalu restart backend agar berlaku di pool
 .\.venv\Scripts\python.exe jmeter\prepare_test_data.py --enable-slow-log --snapshot --generate
 docker compose restart backend
+```
 
-# 2. Jalankan pengujian non-GUI (2 menit/tahap) & generate HTML Dashboard Report
+#### 2. Pantau CPU & RAM *Live* (Buka di Terminal PowerShell Terpisah)
+```powershell
+docker stats tubes_sbd_mysql tubes_sbd_backend
+```
+
+#### 3. Jalankan Load Test & Stress Test Non-GUI
+```powershell
 cd jmeter
+
+# Load Test (25 VU)
 C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t rencana.jmx -q profiles\load.properties -l results\load.jtl -e -o results\load_report -f
+
+# Stress Test bertahap (10 -> 25 -> 50 -> 100 VU)
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t rencana.jmx -q profiles\stress10.properties -l results\stress10.jtl -e -o results\stress10_report -f
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t rencana.jmx -q profiles\stress25.properties -l results\stress25.jtl -e -o results\stress25_report -f
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t rencana.jmx -q profiles\stress50.properties -l results\stress50.jtl -e -o results\stress50_report -f
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t rencana.jmx -q profiles\stress100.properties -l results\stress100.jtl -e -o results\stress100_report -f
+
+# Bersihkan slow_log & restore sebelum tahap jenuh 200 VU
+docker exec -i tubes_sbd_mysql mysql -uroot -e "TRUNCATE TABLE mysql.slow_log;"
+..\.venv\Scripts\python.exe prepare_test_data.py --restore
+
+# Stress Test tahap jenuh (200 VU)
 C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t rencana.jmx -q profiles\stress200.properties -l results\stress200.jtl -e -o results\stress200_report -f
 
-# (Atau lewat helper PowerShell:)
-.\run_tests.ps1 -Profile load
-.\run_tests.ps1 -Profile stress200
+# (Alternatif via helper PowerShell: .\run_tests.ps1 -Profile load / stress10..stress200)
+```
 
-# 3. Verifikasi konsistensi kuota & slow query log
+*(Opsional, saat `stress200` berjalan, cek metrik MySQL & Docker di terminal lain:)*
+```powershell
+docker exec -i tubes_sbd_mysql mysql -uroot --table IF_05_03 -e "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Max_used_connections','Innodb_row_lock_waits','Slow_queries');"
+docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}" tubes_sbd_mysql tubes_sbd_backend
+```
+
+#### 4. Buka HTML Dashboard & Rekap Slow Query Log
+```powershell
+start results\stress200_report\index.html
+docker exec -i tubes_sbd_mysql mysql -uroot --table IF_05_03 -e "SELECT COUNT(*) AS freq, MAX(query_time) AS max_time, LEFT(CONVERT(sql_text USING utf8mb4), 90) AS sql_ringkas FROM mysql.slow_log WHERE db = 'if_05_03' GROUP BY sql_ringkas ORDER BY freq DESC LIMIT 5;"
+```
+
+#### 5. Verifikasi Konsistensi Data *(Wajib Sebelum `--restore`)*
+```powershell
 cd ..
+
+# 1. Cek 4 kueri konsistensi MySQL (sisa_kuota < 0 = 0, krs_baru, duplikat = 0, selisih = 0)
 Get-Content jmeter\verify_consistency.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot --table
 
-# 4. Terapkan covering index & bersihkan transaksi uji setelah selesai
-Get-Content database\optimasi_tahap4.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot
+# 2. Cocokkan jumlah HTTP 201 di log JMeter -> harus sama dengan krs_baru_hasil_tes
+Import-Csv jmeter\results\stress200.jtl | Where-Object label -eq 'S4b POST /api/krs/ambil' | Group-Object responseCode | Select-Object Name,Count
+
+# 3. Setelah dicocokkan, kembalikan database ke baseline 1.000.000 baris
 .\.venv\Scripts\python.exe jmeter\prepare_test_data.py --restore
+```
+
+#### 6. Diagnosis `EXPLAIN ANALYZE`, Optimasi *Covering Index*, & Uji Ulang (`Before vs After`)
+```powershell
+# 1. Cek EXPLAIN ANALYZE kueri S3 sebelum indeks (~2.487 ms, temporary table)
+docker exec -i tubes_sbd_mysql mysql -uroot IF_05_03 -e "EXPLAIN ANALYZE SELECT t.kode_mk, m.nama_mk, t.total FROM (SELECT kode_mk, COUNT(*) AS total FROM krs WHERE semester = 1 GROUP BY kode_mk ORDER BY total DESC LIMIT 10) t JOIN mata_kuliah m ON m.kode_mk = t.kode_mk ORDER BY t.total DESC;"
+
+# 2. Terapkan covering index idx_krs_sem_mk & perbarui statistik tabel
+Get-Content database\optimasi_tahap4.sql -Raw | docker exec -i tubes_sbd_mysql mysql -uroot
+
+# 3. Cek ulang EXPLAIN ANALYZE sesudah indeks (~177 ms, Covering index lookup + Stream results)
+docker exec -i tubes_sbd_mysql mysql -uroot IF_05_03 -e "EXPLAIN ANALYZE SELECT t.kode_mk, m.nama_mk, t.total FROM (SELECT kode_mk, COUNT(*) AS total FROM krs WHERE semester = 1 GROUP BY kode_mk ORDER BY total DESC LIMIT 10) t JOIN mata_kuliah m ON m.kode_mk = t.kode_mk ORDER BY t.total DESC;"
+
+# 4. Ulangi uji tahap jenuh 200 VU sesudah indeks & bandingkan dashboard sebelum vs sesudah
+cd jmeter
+C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat -n -t rencana.jmx -q profiles\stress200.properties -l results\stress_after.jtl -e -o results\stress_after_report -f
+start results\stress200_report\index.html ; start results\stress_after_report\index.html
+```
+
+#### 7. Restore Bersih & Verifikasi Akhir
+```powershell
+cd ..
+.\.venv\Scripts\python.exe jmeter\prepare_test_data.py --restore
+docker exec -i tubes_sbd_mysql mysql -uroot --table IF_05_03 -e "SELECT COUNT(*) AS total_krs FROM krs; SHOW INDEX FROM krs WHERE Key_name='idx_krs_sem_mk';"
 ```
 
 ### Ringkasan Hasil (Durasi 2 Menit/Tahap, Kriteria Lulus: `p95 < 2.000 ms` & `Error < 1%`)
 
 | Tahap | VU | Sampel | Throughput | Med | p95 Total | p95 S3 (`top-mk`) | p99 Total | Error % | Status / Konsistensi |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :--- |
 | Load Test | 25 | 5.222 | 43,59 req/s | 12,0 ms | 640,8 ms | 1.159,0 ms | 1.009,8 ms | 0,00% | Lulus |
 | Stress 10 | 10 | 3.246 | 27,16 req/s | 11,0 ms | 431,5 ms | 861,0 ms | 786,1 ms | 0,00% | Lulus |
 | Stress 25 | 25 | 7.791 | 65,06 req/s | 12,0 ms | 425,4 ms | 975,3 ms | 926,0 ms | 0,00% | Lulus |
@@ -282,7 +362,7 @@ docker exec -i tubes_sbd_mysql mysql -uroot -e "USE IF_05_03; SHOW TABLES; CHECK
 
 ## Keamanan Basis Data & Aplikasi (Tahap 6)
 
-Penguatan keamanan pada `IF_05_03` diterapkan pada dua lapisan, yaitu **lapisan basis data MySQL 8.x (`InnoDB`)** dan **lapisan aplikasi backend (FastAPI)**:
+Penguatan keamanan pada `IF_05_03` diterapkan pada dua lapisan, yaitu **lapisan basis data MySQL 8.0.30 (`InnoDB`)** dan **lapisan aplikasi backend (FastAPI)**:
 
 ### Komponen
 
