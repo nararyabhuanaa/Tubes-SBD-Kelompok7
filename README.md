@@ -74,7 +74,7 @@ Tubes-SBD-Kelompok7/
 ├── docs/
 │   ├── erd.dbml                    # Sumber ERD Crow's Foot (DBML)
 │   ├── erd.png                     # Diagram ERD (Tahap 1)
-│   └── arsitektur.png              # Diagram arsitektur aplikasi (Tahap 3)
+│   └── arsitektur.jpg              # Diagram arsitektur aplikasi (Tahap 3)
 ├── jmeter/
 │   ├── rencana.jmx                 # Test Plan 4 skenario (S1–S4) dengan CSV, JWT, Assertion
 │   ├── prepare_test_data.py        # Aktivasi slow_query_log, snapshot/restore, & generator 7 CSV
@@ -180,7 +180,7 @@ Get-Content database/seed/verify_tahap2.sql -Raw | docker exec -i tubes_sbd_mysq
 
 Aplikasi SIAKAD & KRS dibangun menggunakan **Python FastAPI** (backend), **HTML + JavaScript** (frontend), dan **MySQL 8.0.30** (database).
 
-![Arsitektur](docs/arsitektur.png)
+![Arsitektur](docs/arsitektur.jpg)
 
 > **Catatan keamanan & demo SQL Injection:** Koneksi backend ke MySQL memakai akun khusus berhak minimal (`siakad_app` dari `.env`, bukan `root`), seluruh query produksi memakai query berparameter (`%s`), dan endpoint demo `/api/demo/rentan` hanya aktif bila `ENABLE_SQLI_DEMO=true` di `.env` lalu di-rebuild (`docker compose up -d --build`). Matikan kembali setelah demo.
 
