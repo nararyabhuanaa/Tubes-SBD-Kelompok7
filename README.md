@@ -103,7 +103,7 @@ Copy-Item .env.example .env
 ```
 Sesuaikan nilai di `.env`:
 - `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` — kredensial administrasi/seeding MySQL (default: `127.0.0.1:3306`, `IF_05_03`, `root`, password kosong). Jika MySQL Laragon berjalan di port `3306`, ubah `DB_PORT=3307`.
-- `APP_DB_USER`, `APP_DB_PASSWORD` — kredensial akun khusus aplikasi berhak minimal (`siakad_app` / `SiakadApp!2026`, dibentuk oleh `database/keamanan_tahap6.sql`).
+- `APP_DB_USER`, `APP_DB_PASSWORD` — kredensial akun khusus aplikasi berhak minimal (`siakad_app` / `<APP_DB_PASSWORD>`, dibentuk oleh `database/keamanan_tahap6.sql`).
 - `AES_SECRET_KEY` — kunci rahasia (minimal 32 karakter) untuk enkripsi `mhs.no_hp` (`AES_ENCRYPT` / `AES_DECRYPT`).
 - `JWT_SECRET` — kunci rahasia penandatanganan token JWT.
 
@@ -182,7 +182,7 @@ Aplikasi SIAKAD & KRS dibangun menggunakan **Python FastAPI** (backend), **HTML 
 
 ![Arsitektur](docs/arsitektur.png)
 
-> **Catatan keamanan & demo SQL Injection:** Koneksi backend ke MySQL memakai akun khusus berhak minimal (`siakad_app` dari `.env`, bukan `root`), seluruh query produksi memakai *prepared statement*, dan endpoint demo `/api/demo/rentan` hanya aktif bila `ENABLE_SQLI_DEMO=true` di `.env` lalu di-rebuild (`docker compose up -d --build`). Matikan kembali setelah demo.
+> **Catatan keamanan & demo SQL Injection:** Koneksi backend ke MySQL memakai akun khusus berhak minimal (`siakad_app` dari `.env`, bukan `root`), seluruh query produksi memakai query berparameter (`%s`), dan endpoint demo `/api/demo/rentan` hanya aktif bila `ENABLE_SQLI_DEMO=true` di `.env` lalu di-rebuild (`docker compose up -d --build`). Matikan kembali setelah demo.
 
 ### Menjalankan Backend Tanpa Docker (Opsional)
 ```powershell
@@ -209,7 +209,7 @@ uvicorn app.main:app --reload
 | `GET/POST/PUT/DELETE /api/mata-kuliah` | CRUD mata kuliah |
 | `GET /api/kelas` | Daftar kelas dan sisa kuota (`dosen_mata_kuliah`) |
 | `GET /api/krs` | Pencarian & filter KRS dengan paginasi `LIMIT/OFFSET` (tabel 1 juta baris) |
-| `POST /api/krs/ambil` | Transaksi atomik (`SELECT ... FOR UPDATE`, kurangi `sisa_kuota`, tambah `krs`) |
+| `POST /api/krs/ambil` | Transaksi atomik (`UPDATE ... WHERE sisa_kuota > 0`, kurangi `sisa_kuota`, tambah `krs`) |
 | `GET /api/laporan/top-mk` | Laporan agregasi 10 mata kuliah terbanyak diambil per semester |
 | `GET /api/demo/rentan` & `/api/demo/aman` | Demo SQL Injection sebelum vs sesudah *prepared statement* (aktif hanya jika `ENABLE_SQLI_DEMO=true`) |
 
@@ -374,7 +374,7 @@ Penguatan keamanan pada `IF_05_03` diterapkan pada dua lapisan, yaitu **lapisan 
 - **Akun Khusus Aplikasi (`siakad_app` — Least Privilege):** Koneksi *connection pool* backend terhubung ke `IF_05_03` menggunakan `siakad_app` (bukan `root`), dengan kredensial dimuat dari `.env` (`APP_DB_USER`, `APP_DB_PASSWORD`) dan hanya diberi hak DML minimal per tabel (tanpa hak DDL `DROP`/`ALTER`).
 - **Enkripsi Data Sensitif (`mhs.no_hp`):** Disimpan bertipe `VARBINARY(255)` menggunakan `AES_ENCRYPT` dan didekripsi via `AES_DECRYPT` dengan kunci `AES_SECRET_KEY` dari `.env`.
 - **Hashing Kata Sandi (`bcrypt`) & Manajemen Rahasia:** Password pada tabel `users` di-hash dengan `bcrypt` (`$2b$10$...`) dan diverifikasi via `bcrypt.checkpw`. Seluruh rahasia (`AES_SECRET_KEY`, `JWT_SECRET`, kredensial DB) disimpan di `.env` yang diabaikan `.gitignore` (repo hanya menyimpan `.env.example`).
-- **Validasi Input & Pencegahan SQL Injection:** Validasi payload menggunakan model Pydantic dan seluruh query produksi memakai *prepared statement* terparameterisasi (`%s`). Endpoint `/api/demo/rentan` dan `/api/demo/aman` hanya aktif jika `ENABLE_SQLI_DEMO=true` (hanya lokal).
+- **Validasi Input & Pencegahan SQL Injection:** Validasi payload menggunakan model Pydantic dan seluruh query fitur utama memakai query berparameter (`%s`), sedangkan endpoint demo `/api/demo/aman` memakai *prepared statement* (`cursor(prepared=True)`). Endpoint `/api/demo/rentan` dan `/api/demo/aman` hanya aktif jika `ENABLE_SQLI_DEMO=true` (hanya lokal).
 - **Audit Trail (`audit_log` & Trigger):** Trigger `trg_audit_krs_insert`, `trg_audit_krs_update`, dan `trg_audit_krs_delete` otomatis mencatat pelaku (`USER()`), aksi, ID record, serta `detail_lama` dan `detail_baru` dalam format `JSON_OBJECT`.
 
 ### Cara Menjalankan & Verifikasi
@@ -402,5 +402,5 @@ docker exec -i tubes_sbd_mysql mysql -umhs_db -p'MhsDb!2026' -e "USE IF_05_03; S
 | **RBAC, `WITH GRANT OPTION`, & `REVOKE`** | `admin_akademik`, `dosen_db`, `role_mahasiswa` | `admin_akademik` memiliki `SELECT ON audit_log WITH GRANT OPTION`; `dosen_db` dapat baca/`UPDATE (nilai)` `krs` dan ditolak `DELETE krs` (`ERROR 1142`); `REVOKE INSERT` pada `role_mahasiswa` langsung efektif. |
 | **Least Privilege** | `siakad_app@'%'` | `SHOW PROCESSLIST` dan `SHOW GRANTS` membuktikan backend terhubung via `siakad_app` (bukan `root`) hanya dengan hak DML minimal. |
 | **Enkripsi & Hashing** | `mhs.no_hp`, `users.password_hash` | `mhs.no_hp` tersimpan heksadesimal (`AES_ENCRYPT`) dan berhasil didekripsi dengan kunci `.env`; password tersimpan sebagai hash `bcrypt` (`$2b$10$...`). |
-| **SQL Injection & Validasi** | `/api/demo/rentan` vs `/api/demo/aman`, Pydantic | Payload `' OR '1'='1' --` dan `' UNION SELECT ... FROM users --` berhasil mengekstrak data pada endpoint rentan, namun gagal (*Tidak ada data*) pada *prepared statement*; endpoint demo tertutup (`404`) saat `ENABLE_SQLI_DEMO=false`. |
+| **SQL Injection & Validasi** | `/api/demo/rentan` vs `/api/demo/aman`, Pydantic | Payload `' OR '1'='1' #` dan `' UNION SELECT ... FROM users #` berhasil mengekstrak data pada endpoint rentan, namun gagal (*Tidak ada data*) pada *prepared statement*; endpoint demo tertutup (`404`) saat `ENABLE_SQLI_DEMO=false`. |
 | **Audit Trail** | `audit_log` & Trigger `krs` | Setiap operasi `INSERT`, `UPDATE`, dan `DELETE` pada `krs` otomatis tercatat lengkap dengan payload `JSON_OBJECT`. |
